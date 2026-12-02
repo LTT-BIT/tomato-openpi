@@ -649,3 +649,30 @@ def test_gui_rejects_unsupported_paper_recipes(task, method):
             editor.source_config(module),
             {**editor.defaults(module)["values"], "paper_trial": "t3", "asset_id": "new_paper"},
         )
+
+
+@pytest.mark.parametrize("mode", ["stratified_batch_shuffle", "stratified_batch_replacement"])
+def test_stratified_sampling_modes_and_group_loss_weight_round_trip(mode):
+    base = editor.source_config(BASE)
+    values = {
+        **editor.defaults(BASE)["values"],
+        "sampling_mode": mode,
+        "sampling_groups": [
+            {"name": "demo", "episodes": [0, 1], "weight": 70},
+            {"name": "dagger", "episodes": [2], "weight": 30, "loss_weight": 1.5},
+        ],
+    }
+    cfg = editor.apply_overrides(base, values)
+    assert cfg.sampling_mode == mode
+    assert [g.loss_weight for g in cfg.sampling_groups] == [1.0, 1.5]
+    exported = editor.config_values(cfg)["sampling_groups"]
+    assert exported == [
+        {"name": "demo", "episodes": [0, 1], "weight": 70},
+        {"name": "dagger", "episodes": [2], "weight": 30, "loss_weight": 1.5},
+    ]
+    # Explicit unit loss_weight=1.0 is omitted in canonical config_values output.
+    values["sampling_groups"][0]["loss_weight"] = 1.0
+    assert editor.config_values(editor.apply_overrides(base, values))["sampling_groups"] == exported
+    values["sampling_groups"][0]["unknown_key"] = 1
+    with pytest.raises(ValueError, match="不支持的采样分组字段"):
+        editor.apply_overrides(base, values)

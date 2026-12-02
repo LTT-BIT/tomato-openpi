@@ -197,7 +197,7 @@ config = replace(
 
 Sharpa 的 UI“动作监督”默认 absolute。选择 delta 时，仅将左右机械臂各 7 维绝对关节目标减去当前 state，手部目标仍为 absolute；两种模式均要求原始数据的 action 是绝对目标，不能把已经是 delta 的原始数据再转换一次。切换模式会生成新的个人配置和实验名，并要求新的 asset_id 与独立归一化统计；UI 会自动建议独立统计名称。必须核对数据语义后重新统计和开始新实验，不能复用另一模式的统计或 checkpoint。
 
-需要 A/B 按 7:3 等比例有放回采样时，只需在本地个人配置中设置 `sampling_mode="weighted_replacement"` 和 `sampling_groups`，见[采样配置示例](多人开发README.md#可选-ab-采样比例)。不设置时沿用 baseline 的逐轮打乱采样。
+需要按分组比例采样（如 A/B 7:3 或 DAgger 双池/多轮三池混训）时，只需在本地个人配置中设置 `sampling_mode`（`weighted_replacement`、`stratified_batch_shuffle` 或 `stratified_batch_replacement`）和 `sampling_groups`（可选 `loss_weight`，默认 `1.0`），见[采样配置示例](多人开发README.md#可选-ab-采样比例)。不设置时沿用 baseline 的逐轮打乱采样。
 
 LoRA 和全参默认均训练 30,000 步，学习率计划的 decay_steps 同为 30,000；步数不随数据量自动调整。个人实验可按实际训练计划覆盖。
 

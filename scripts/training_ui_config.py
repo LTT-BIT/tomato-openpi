@@ -313,6 +313,32 @@ def locked_fields(config, trial, *, inputs_changed=False):
     return list(AB_LOCKED_FIELDS) if metadata.get("selection_sha256") else []
 
 
+def _serialize_sampling_group(group: SamplingGroup) -> dict:
+    item = {"name": group.name, "episodes": list(group.episodes), "weight": group.weight}
+    if group.loss_weight != 1.0:
+        item["loss_weight"] = group.loss_weight
+    return item
+
+
+def _parse_sampling_group(group: dict) -> SamplingGroup:
+    if not isinstance(group, dict):
+        raise ValueError("sampling_groups 的每一项必须是对象")
+    unknown = set(group) - {"name", "episodes", "weight", "loss_weight"}
+    if unknown:
+        raise ValueError(f"不支持的采样分组字段: {sorted(unknown)}")
+    for required in ("name", "episodes", "weight"):
+        if required not in group:
+            raise ValueError(f"采样分组缺少字段: {required}")
+    if not isinstance(group["episodes"], list | tuple):
+        raise ValueError("采样分组 episodes 必须是列表")
+    return SamplingGroup(
+        name=group["name"],
+        episodes=tuple(group["episodes"]),
+        weight=group["weight"],
+        loss_weight=group.get("loss_weight", 1.0),
+    )
+
+
 def config_values(config) -> dict:
     values = {key: getattr(config, key) for key in TRAIN_INTS}
     values.update({key: getattr(config.lr_schedule, key) for key in LR_FIELDS})
@@ -332,7 +358,7 @@ def config_values(config) -> dict:
         rtc_max_delay=config.model.rtc_max_delay,
         action_semantics="delta" if getattr(config.data, "extra_delta_transform", False) else "absolute",
         sampling_mode=config.sampling_mode,
-        sampling_groups=[asdict(group) for group in config.sampling_groups],
+        sampling_groups=[_serialize_sampling_group(group) for group in config.sampling_groups],
         paper_trial=selected_trial(config),
     )
     if len(config.data.lerobot_datasets) > 1:
@@ -575,10 +601,9 @@ def apply_overrides(config, values: dict):
     if "://" not in weight_path:
         path = Path(weight_path).expanduser()
         weight_path = str((path if path.is_absolute() else common.repository_root() / path).resolve())
-    groups = tuple(
-        SamplingGroup(name=g["name"], episodes=tuple(g["episodes"]), weight=g["weight"])
-        for g in values["sampling_groups"]
-    )
+    if not isinstance(values["sampling_groups"], list | tuple):
+        raise ValueError("sampling_groups 必须是列表")
+    groups = tuple(_parse_sampling_group(g) for g in values["sampling_groups"])
     roots = values.get("dataset_roots", [paths["dataset_root"]])
     if not isinstance(roots, list) or not roots or any(not isinstance(root, str) or not root.strip() for root in roots):
         raise ValueError("dataset_roots 必须是非空目录列表")

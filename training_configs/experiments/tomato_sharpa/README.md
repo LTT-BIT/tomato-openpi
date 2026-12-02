@@ -566,3 +566,10 @@ JAX_PLATFORMS=cpu CUDA_VISIBLE_DEVICES='' bash scripts/python.sh -m scripts.toma
 这次迁移只在本机开发与CPU验证。27/28共享的四路训练checkout固定1826aeb，三路冻结执行快照固定f4d9f16；两者不切换、不覆盖、不重启、不重新排队。旧任务/资产继续保存在原目录，新代码不是其续训版本。
 
 2026-11-21按用户授权，三路RGB＋相同subtask对照由27等待队列迁至空闲29，继续使用f4d9f16冻结执行快照；27队列已取消，27四路训练继续。训练保持204条/588734帧、batch256/FSDP8、20000步/每5000保存、offline，从pi05_base独立初始化。此操作不包含本机新增功能的同步，原始数据与ROI视频均保留。迁移及实测启动证据见 `subtasks/records/in_hand204_three_rgb_server29_20261121_r1.json`。
+
+
+## 示范与 DAgger 混合训练
+
+本分支已接入按组长期概率及每批固定配比混训，支持两池或多轮多池。UI“采样策略”可选 `stratified_batch_shuffle`（每批配额、组内无放回循环）或 `stratified_batch_replacement`（每批配额、组内有放回）；组的采样权重与 Loss 权重独立，Loss 默认1。数据及分组填写方式见[Sharpa混训说明](../../../../多人开发README.md#sharpa-示范与-dagger-混合训练)。
+
+新示范＋DAgger数据组合属于独立实验，不能更换冻结204条实验的数据或接续其采样计划。先核对各来源的真实阶段Prompt、state/action具名协议、动作语义及三／四路视觉，再生成联合统计、检查分组和新实验身份。后续示范池采用用户清洗后的209条normal录制，来源根目录仍为 `/mnt/data/train_platform/datasets/tomato_sharpa/normal/full-block-more/subtask-roi`，新增5条位于 `B/1120_1269_1273_normal`。209是录制数量，训练前仍须核对全部所需阶段标注已审核保存并发布；不直接复用204条统计或缓存清单。DAgger仍在采集处理中，当前完成软件接入，实际混合数据清单及比例待具体实验填写，尚未启动正式混训。

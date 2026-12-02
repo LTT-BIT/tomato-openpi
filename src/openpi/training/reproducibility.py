@@ -204,12 +204,9 @@ def prepare_run(
     dataset, frame_ids = _source_identity(data_config, source)
     norm_bytes = _json_bytes(data_config.norm_stats)
     dataset_bytes = _json_bytes(dataset)
+    sampler_ver = sampling.sampler_version(config.sampling_mode)
     contract = {
-        "sampler_version": (
-            sampling.WEIGHTED_SAMPLER_VERSION
-            if config.sampling_mode == "weighted_replacement"
-            else sampling.SAMPLER_VERSION
-        ),
+        "sampler_version": sampler_ver,
         "training": _training_contract(config, data_config),
         "dataset_sha256": hashlib.sha256(dataset_bytes).hexdigest(),
         "norm_sha256": hashlib.sha256(norm_bytes).hexdigest(),
@@ -218,11 +215,7 @@ def prepare_run(
     }
     unique = len(np.unique(indices))
     summary = {
-        "sampler_version": (
-            sampling.WEIGHTED_SAMPLER_VERSION
-            if config.sampling_mode == "weighted_replacement"
-            else sampling.SAMPLER_VERSION
-        ),
+        "sampler_version": sampler_ver,
         "total_samples": len(indices),
         "dataset_frames": len(source),
         "planned_unique_frames": unique,
@@ -236,11 +229,25 @@ def prepare_run(
         "norm_sha256": contract["norm_sha256"],
         "plan_indices_sha256": contract["plan_indices_sha256"],
     }
-    if config.sampling_mode == "weighted_replacement":
-        sampling.group_frame_weights(frame_ids[:, 0], config.sampling_groups)
+    if config.sampling_mode in sampling.GROUPED_MODES:
+        probabilities, _ = sampling.group_partitions(
+            frame_ids[:, 0],
+            config.sampling_groups,
+            source_episode_ids=getattr(source, "sampling_source_episode_ids", None),
+        )
         summary["group_samples"] = {
             group.name: int(np.isin(frame_ids[indices, 0], group.episodes).sum()) for group in config.sampling_groups
         }
+        if sampling.has_nonuniform_loss_weights(config.sampling_groups):
+            summary["group_loss_weights"] = {group.name: group.loss_weight for group in config.sampling_groups}
+        if config.sampling_mode in sampling.STRATIFIED_MODES:
+            quotas = sampling.stratified_batch_quotas(
+                probabilities, batch_size=config.batch_size, num_steps=config.num_train_steps
+            )
+            summary["group_batch_quota_range"] = {
+                group.name: [int(quotas[:, i].min()), int(quotas[:, i].max())]
+                for i, group in enumerate(config.sampling_groups)
+            }
     directory = pathlib.Path(config.checkpoint_dir) / "reproducibility"
     if directory.exists():
         manifest = json.loads((directory / "manifest.json").read_text())

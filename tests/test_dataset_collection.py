@@ -11,6 +11,7 @@ import pytest
 from openpi import transforms
 from openpi.training import config as cfg
 from openpi.training import data_loader
+from openpi.training import sampling
 from openpi.training.dataset_collection import collection_layout
 from openpi.training.sampling import SamplingGroup
 from scripts import compute_robot_norm_stats as compute_norm_stats
@@ -80,8 +81,11 @@ def test_ui_collection_roundtrip_and_snapshot(tmp_path):
         editor.apply_overrides(config, {**values, "dataset_roots": [roots[0], roots[0]]})
 
 
-@pytest.mark.parametrize("mode", ["epoch_shuffle", "weighted_replacement"])
-def test_real_collection_windows_norm_audit_and_resume(tmp_path, monkeypatch, mode):
+@pytest.mark.parametrize("mode", sampling.PLAN_MODES)
+@pytest.mark.parametrize("weighted_loss", [False, True])
+def test_real_collection_windows_norm_audit_and_resume(tmp_path, monkeypatch, mode, weighted_loss):
+    if weighted_loss and mode == "epoch_shuffle":
+        pytest.skip("Loss weights belong to explicit sampling groups")
     from lerobot.common.datasets import lerobot_dataset
 
     monkeypatch.setattr(common, "repository_root", lambda: tmp_path)
@@ -98,12 +102,21 @@ def test_real_collection_windows_norm_audit_and_resume(tmp_path, monkeypatch, mo
         num_workers=0,
         num_train_steps=2000,
         sampling_mode=mode,
-        sampling_groups=(SamplingGroup("A", (0,), 7), SamplingGroup("B", (1,), 3))
-        if mode == "weighted_replacement"
+        sampling_groups=(
+            SamplingGroup("A", (0,), 7),
+            SamplingGroup("B", (1,), 3, loss_weight=1.5 if weighted_loss else 1.0),
+        )
+        if mode in sampling.GROUPED_MODES
         else (),
     )
-    if mode == "weighted_replacement":
-        config = replace(config, sampling_groups=(SamplingGroup("A", (0,), 7), SamplingGroup("B", (1,), 3)))
+    if mode in sampling.GROUPED_MODES:
+        config = replace(
+            config,
+            sampling_groups=(
+                SamplingGroup("A", (0,), 7),
+                SamplingGroup("B", (1,), 3, loss_weight=1.5 if weighted_loss else 1.0),
+            ),
+        )
     monkeypatch.setattr(
         lerobot_dataset, "encode_video_frames", functools.partial(lerobot_dataset.encode_video_frames, vcodec="h264")
     )
@@ -137,7 +150,7 @@ def test_real_collection_windows_norm_audit_and_resume(tmp_path, monkeypatch, mo
     monkeypatch.setattr(cfg.ModelTransformFactory, "__call__", lambda *args: transforms.Group(inputs=(drop_prompt,)))
     report = run_training.preflight(config, require_norm=False)
     assert (report["episodes"], report["frames"]) == (2, 5)
-    if mode == "weighted_replacement":
+    if mode in sampling.GROUPED_MODES:
         assert [g["probability"] for g in report["sampling"]["groups"]] == pytest.approx([0.7, 0.3])
     data_config = config.data.create(config.assets_dirs, config.model)
     source = data_loader.create_torch_dataset(data_config, 3, config.model, sampling_mode=mode)
@@ -149,16 +162,25 @@ def test_real_collection_windows_norm_audit_and_resume(tmp_path, monkeypatch, mo
     assert run_training.preflight(config)["norm_provenance"] == "verified"
     loader = data_loader.create_data_loader(config)
     summary = loader.prepare_reproducibility(config, resuming=False)
-    if mode == "weighted_replacement":
+    if mode in sampling.GROUPED_MODES:
         assert summary["group_samples"]["A"] / 4000 == pytest.approx(0.7, abs=0.025)
     else:
         assert summary["planned_coverage"] == 1
     assert loader.prepare_reproducibility(config, resuming=True) == summary
+    if mode in sampling.STRATIFIED_MODES:
+        plan = loader._data_loader.plan_sampler.indices.reshape(-1, config.batch_size)  # noqa: SLF001
+        expected_quotas = sampling.stratified_batch_quotas([0.7, 0.3], batch_size=2, num_steps=2000)
+        np.testing.assert_array_equal((source.frame_ids[plan, 0] == 0).sum(axis=1), expected_quotas[:, 0])
     iterator = iter(loader)
-    next(iterator)
-    expected = next(iterator)[1]
+    first = next(iterator)
+    assert len(first) == (3 if weighted_loss else 2)
+    if weighted_loss:
+        assert set(np.asarray(first[2]).tolist()) <= {1.0, 1.5}
+    expected = next(iterator)
     loader.seek(1)
-    np.testing.assert_array_equal(next(iter(loader))[1], expected)
+    resumed = next(iter(loader))
+    for actual, wanted in zip(resumed[1:], expected[1:], strict=True):
+        np.testing.assert_array_equal(actual, wanted)
     manifest = json.loads((config.checkpoint_dir / "reproducibility/dataset_manifest.json").read_text())
     assert [s["episode_mapping"] for s in manifest["sources"]] == [[[0, 0]], [[0, 1]]]
     reversed_config = replace(config, data=replace(config.data, lerobot_datasets=tuple(reversed(specs))))

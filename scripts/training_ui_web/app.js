@@ -7,6 +7,8 @@ let baseline = null, initial = null, protocol = null, currentJob = null, gpuData
 let paperTrial = 'none', paperAutoDelta = false;
 let tomatoBaseline = null, featureSuffix = '';
 const fields = new Map();
+const groupedSamplingModes = new Set(['weighted_replacement', 'stratified_batch_shuffle', 'stratified_batch_replacement']);
+function isGroupedSamplingMode(mode) { return groupedSamplingModes.has(mode); }
 const terminal = new Set(['completed', 'failed', 'stopped', 'interrupted']);
 const statusNames = {queued:'等待中', running:'运行中', completed:'训练完成', failed:'失败', stopped:'已停止', interrupted:'已中断', orphaned:'管理进程中断，子进程仍运行'};
 const definitions = {
@@ -91,7 +93,7 @@ function fillForm(result) {
   renderProtocol();
   if(result.shared_weights){const button=node('button','使用服务器公共权重','text-button');button.addEventListener('click',()=>{fields.get('weight_path').input.value=result.shared_weights;fields.get('weight_path').input.dispatchEvent(new Event('input'));});$('runtime-fields').append(button);}
   $('sampling-mode').value=initial.sampling_mode;$('groups').replaceChildren();for(const group of initial.sampling_groups)addGroup(group);
-  $('groups-panel').classList.toggle('hidden',initial.sampling_mode!=='weighted_replacement');
+  $('groups-panel').classList.toggle('hidden',!isGroupedSamplingMode(initial.sampling_mode));
   syncPaperControls();
   $('tomato-training').classList.toggle('hidden',!tomatoBaseline||baseline===tomatoBaseline);
   fields.get('exp_name').input.dispatchEvent(new Event('input'));updatePath();
@@ -158,7 +160,7 @@ function syncPaperControls(){
   const action=fields.get('action_semantics').input;
   action.querySelector('[value=absolute]').disabled=active;
   if(active)action.value='delta';
-  $('sampling-mode').querySelector('[value=weighted_replacement]').disabled=lockSampling;
+  for(const mode of groupedSamplingModes)$('sampling-mode').querySelector(`[value=${mode}]`).disabled=lockSampling;
   if(lockSampling){
     $('sampling-mode').value='epoch_shuffle';
     $('groups').replaceChildren();
@@ -187,7 +189,7 @@ function changePaperFeatures(){
       name.value=name.value.replace(/_delta(?=_|$)/,'_absolute');
     }
     action.dispatchEvent(new Event('input'));
-    if($('sampling-mode').value==='weighted_replacement'){
+    if(isGroupedSamplingMode($('sampling-mode').value)){
       $('groups-result').textContent='可用动作窗口规则已变更，请核对分组或检查数据与统计。';
     }
   }
@@ -245,7 +247,7 @@ function applyDatasets(){
   fields.get('dataset_root').input.value=roots.join('\n');fields.get('dataset_root').input.dispatchEvent(new Event('input'));
   fields.get('sources').input.value=roots.join('\n');fields.get('sources').input.dispatchEvent(new Event('input'));
   independentStats();$('groups').replaceChildren();
-  if($('sampling-mode').value==='weighted_replacement')notice('已更新数据组合并清空旧分组，请点击“从数据读取分组”设置权重。');
+  if(isGroupedSamplingMode($('sampling-mode').value))notice('已更新数据组合并清空旧分组，请点击“从数据读取分组”设置权重。');
   else notice('已应用 '+roots.length+' 个数据集，将联合计算独立归一化统计。请核对数据版本和 repo_id。');
   $('apply-datasets').classList.add('hidden');$('dataset-candidates').replaceChildren();updatePath();
 }
@@ -264,7 +266,7 @@ function groupShares(groups){
 }
 function renderGroupProbabilities(){
   const groups=groupInputs(), shares=groupShares(groups);
-  $('group-probabilities').textContent=$('sampling-mode').value==='weighted_replacement'&&shares.length
+  $('group-probabilities').textContent=isGroupedSamplingMode($('sampling-mode').value)&&shares.length
     ?'目标抽样比例 '+groups.map((group,i)=>`${group.name||'组 '+(i+1)} ${(shares[i]*100).toFixed(2)}%`).join(' · '):'';
 }
 async function detectGroups(){
@@ -276,17 +278,17 @@ async function detectGroups(){
   try{
     const roots=datasetPaths(root);const result=await api('/api/sampling-groups',{baseline:module,dataset_root:roots[0],dataset_roots:roots,paper_trial:trial,...(trial==='none'?{}:{action_horizon:Number(horizon)})});
     if(version!==loadingVersion||baseline!==module||fields.get('dataset_root').input.value.trim()!==root||$('sampling-mode').value!==mode||paperTrial!==trial||fields.get('action_horizon')?.input.value!==horizon||JSON.stringify(groupInputs())!==JSON.stringify(previous))throw Error('读取期间配置、目录或分组已修改，请重新读取。');
-    const weights=new Map(previous.map(g=>[g.name.trim(),Number(g.weight)]));
+    const weights=new Map(previous.map(g=>[g.name.trim(),{weight:Number(g.weight),loss_weight:Number(g.loss_weight??1)}]));
     $('groups').replaceChildren();
-    for(const group of result.groups){const weight=weights.get(group.name);addGroup({...group,episode_text:formatIds(group.episodes),weight:Number.isFinite(weight)&&weight>0?weight:1});}
+    for(const group of result.groups){const saved=weights.get(group.name);addGroup({...group,episode_text:formatIds(group.episodes),weight:Number.isFinite(saved?.weight)&&saved.weight>0?saved.weight:1,loss_weight:Number.isFinite(saved?.loss_weight)&&saved.loss_weight>0?saved.loss_weight:1});}
     const count=row=>row.eligible_windows===undefined?`${row.frames} 帧`:`${row.eligible_windows} 个可采样窗口`;
     $('groups-result').textContent=`已核对 ${result.episodes} 条 episode / ${count(result)}。`+result.groups.map(g=>`${g.name}：${g.episodes.length} 条 / ${count(g)}（来源 ${g.source_root}）`).join('；')+'。请确认各组采样权重。';
     updatePath();notice('已按来源填入分组。同名组保留原权重，新组权重为 1。');
   }catch(error){if(version===loadingVersion)$('groups-result').textContent='未应用识别结果，现有分组保留。';throw error;}
 }
 function addGroup(group={name:'',weight:1,episodes:[]}){
-  const row=node('div',undefined,'group');for(const [key,label,value] of [['name','组名',group.name],['weight','权重',group.weight],['episodes','episode 编号 / 区间',group.episode_text??group.episodes.join(',')]]){
-    const wrapper=node('label',label),input=node('input');input.dataset.key=key;input.value=value;input.addEventListener('input',updatePath);if(key==='weight'){input.type='number';input.step='any';}wrapper.append(input);row.append(wrapper);
+  const row=node('div',undefined,'group');for(const [key,label,value] of [['name','组名',group.name],['weight','采样权重',group.weight],['loss_weight','Loss 权重',group.loss_weight??1],['episodes','episode 编号 / 区间',group.episode_text??group.episodes.join(',')]]){
+    const wrapper=node('label',label),input=node('input');input.dataset.key=key;input.value=value;input.addEventListener('input',updatePath);if(key==='weight'||key==='loss_weight'){input.type='number';input.step='any';}wrapper.append(input);row.append(wrapper);
   }const remove=node('button','移除');remove.addEventListener('click',()=>{row.remove();updatePath();});row.append(remove);$('groups').append(row);
 }
 function request(){
@@ -301,7 +303,7 @@ function request(){
     if('dataset_manifest' in initial){values.dataset_manifest=initial.dataset_manifest;values.dataset_manifest_sha256=initial.dataset_manifest_sha256;}
   }
   values.sampling_mode=$('sampling-mode').value;values.sampling_groups=[];
-  if(values.sampling_mode==='weighted_replacement')for(const row of $('groups').children){values.sampling_groups.push({name:row.querySelector('[data-key=name]').value.trim(),weight:Number(row.querySelector('[data-key=weight]').value),episodes:parseIds(row.querySelector('[data-key=episodes]').value)});}
+  if(isGroupedSamplingMode(values.sampling_mode))for(const row of $('groups').children){const item={name:row.querySelector('[data-key=name]').value.trim(),weight:Number(row.querySelector('[data-key=weight]').value),episodes:parseIds(row.querySelector('[data-key=episodes]').value)};const lwInput=row.querySelector('[data-key=loss_weight]');if(lwInput&&lwInput.value.trim()!==''){const lw=Number(lwInput.value);if(lw!==1)item.loss_weight=lw;}values.sampling_groups.push(item);}
   return {baseline,source_sha256:sourceHash,owner,values,gpus:selectedGPUs(),wandb_mode:$('wandb-mode').value,auto_norm:$('auto-norm').checked,allow_busy:$('allow-busy').checked,stats_batch_size:statsBatch};
 }
 async function refreshGPUs(){const old=new Set(selectedGPUs());const result=await api('/api/gpus');gpuData=result.gpus;$('gpus').replaceChildren();if(result.error){$('gpus').textContent=result.error;return;}
@@ -355,7 +357,7 @@ $('check').addEventListener('click',()=>perform(()=>showPreview(true),$('check')
 $('start').addEventListener('click',()=>perform(async()=>{const job=await api('/api/start',request());notice((job.creates_config?'已保存新配置':'已复用原配置')+'，本次实验已记录；数据检查通过后进入训练。');await refreshCatalog();await refreshJobs();await showJob(job.id);$('output-section').scrollIntoView({behavior:'smooth'});},$('start')));
 $('reset').addEventListener('click',()=>perform(()=>chooseBaseline(baseline),$('reset')));
 $('new-stats').addEventListener('click',independentStats);
-$('sampling-mode').addEventListener('change',()=>{const enabled=$('sampling-mode').value==='weighted_replacement';$('groups-panel').classList.toggle('hidden',!enabled);if(enabled&&!$('groups').children.length&&!protocol?.bundle_grouping){addGroup({name:'A',weight:7,episodes:[]});addGroup({name:'B',weight:3,episodes:[]});}updatePath();});
+$('sampling-mode').addEventListener('change',()=>{const enabled=isGroupedSamplingMode($('sampling-mode').value);$('groups-panel').classList.toggle('hidden',!enabled);if(enabled&&!$('groups').children.length&&!protocol?.bundle_grouping){addGroup({name:'A',weight:7,episodes:[]});addGroup({name:'B',weight:3,episodes:[]});}updatePath();});
 $('discover-datasets').addEventListener('click',()=>perform(discoverDatasets,$('discover-datasets')));
 $('apply-datasets').addEventListener('click',()=>perform(async()=>applyDatasets(),$('apply-datasets')));
 $('detect-groups').addEventListener('click',()=>perform(detectGroups,$('detect-groups')));

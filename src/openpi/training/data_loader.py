@@ -539,6 +539,22 @@ def create_data_loader(
     )
 
 
+class _AttachLossWeightDataset(Dataset[T_co]):
+    """Attach per-frame loss weights after transforms without modifying source data."""
+
+    def __init__(self, dataset: Dataset, loss_weights: np.ndarray):
+        self._dataset = dataset
+        self._loss_weights = np.asarray(loss_weights, dtype=np.float32)
+
+    def __getitem__(self, index: SupportsIndex) -> T_co:
+        sample = dict(self._dataset[index])
+        sample["loss_weight"] = self._loss_weights[int(index)]
+        return sample
+
+    def __len__(self) -> int:
+        return len(self._dataset)
+
+
 def create_torch_data_loader(
     data_config: _config.DataConfig,
     model_config: _model.BaseModelConfig,
@@ -578,7 +594,9 @@ def create_torch_data_loader(
     dataset = create_torch_dataset(data_config, action_horizon, model_config, sampling_mode=sampling_mode)
     source_dataset = dataset
     sample_weights = getattr(dataset, "sample_weights", None)
-    if sampling_mode == "weighted_replacement":
+    stratified_spec = None
+    frame_loss_weights = None
+    if sampling_mode in _sampling.GROUPED_MODES:
         source = source_dataset
         while isinstance(source, TransformedDataset):
             source = source._dataset  # noqa: SLF001
@@ -587,10 +605,23 @@ def create_torch_data_loader(
             if isinstance(source, CollectionDataset)
             else source.hf_dataset.select_columns(["episode_index"]).with_format("numpy")[:]["episode_index"]
         )
-        sample_weights = _sampling.group_frame_weights(episode_ids, sampling_groups)
+        source_episode_ids = getattr(source, "sampling_source_episode_ids", None)
+        if sampling_mode == "weighted_replacement":
+            sample_weights = _sampling.group_frame_weights(
+                episode_ids, sampling_groups, source_episode_ids=source_episode_ids
+            )
+        else:
+            stratified_spec = _sampling.group_partitions(
+                episode_ids, sampling_groups, source_episode_ids=source_episode_ids
+            )
+        frame_loss_weights = _sampling.group_frame_loss_weights(
+            episode_ids, sampling_groups, source_episode_ids=source_episode_ids
+        )
     elif sampling_groups:
-        raise ValueError("sampling_groups requires weighted_replacement mode")
+        raise ValueError(f"sampling_groups requires a grouped sampling mode ({', '.join(_sampling.GROUPED_MODES)})")
     dataset = transform_dataset(dataset, data_config, skip_norm_stats=skip_norm_stats)
+    if frame_loss_weights is not None:
+        dataset = _AttachLossWeightDataset(dataset, frame_loss_weights)
 
     # Use TorchDataLoader for both frameworks
     # For PyTorch DDP, create DistributedSampler and divide batch size by world size
@@ -619,6 +650,7 @@ def create_torch_data_loader(
         shuffle=(sampler is None and shuffle),  # Don't shuffle if using sampler
         sampler=sampler,
         sample_weights=sample_weights,
+        stratified_spec=stratified_spec,
         num_batches=num_batches,
         num_workers=num_workers,
         seed=seed,
@@ -700,6 +732,7 @@ class TorchDataLoader:
         shuffle: bool = False,
         sampler: torch.utils.data.Sampler | None = None,
         sample_weights: np.ndarray | None = None,
+        stratified_spec: tuple[np.ndarray, tuple[np.ndarray, ...]] | None = None,
         num_batches: int | None = None,
         num_workers: int = 0,
         seed: int = 0,
@@ -762,6 +795,23 @@ class TorchDataLoader:
                 if sample_weights is None or len(sample_weights) != len(dataset):
                     raise ValueError("weighted_replacement requires one weight per loaded frame")
                 plan = _sampling.weighted_replacement_indices(sample_weights, seed=seed, num_samples=budget)
+            elif sampling_mode in _sampling.STRATIFIED_MODES:
+                if stratified_spec is None:
+                    raise ValueError(f"{sampling_mode} requires stratified group partitions")
+                probabilities, group_indices = stratified_spec
+                if any(
+                    len(members) == 0 or int(members.min()) < 0 or int(members.max()) >= len(dataset)
+                    for members in group_indices
+                ):
+                    raise ValueError(f"{sampling_mode} group indices outside dataset bounds")
+                plan = _sampling.stratified_batch_indices(
+                    probabilities,
+                    group_indices,
+                    batch_size=local_batch_size,
+                    num_steps=num_train_steps,
+                    seed=seed,
+                    replacement=(sampling_mode == "stratified_batch_replacement"),
+                )
             else:
                 plan = _sampling.epoch_shuffle_indices(len(dataset), seed=seed, num_samples=budget)
             self.plan_sampler = _sampling.PlanSampler(plan)
@@ -936,7 +986,10 @@ class DataLoaderImpl(DataLoader):
 
     def __iter__(self):
         for batch in self._data_loader:
-            yield _model.Observation.from_dict(batch), batch["actions"]
+            if "loss_weight" in batch:
+                yield _model.Observation.from_dict(batch), batch["actions"], batch["loss_weight"]
+            else:
+                yield _model.Observation.from_dict(batch), batch["actions"]
 
     def seek(self, completed_steps: int) -> None:
         if not isinstance(self._data_loader, TorchDataLoader):

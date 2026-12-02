@@ -91,7 +91,7 @@ def test_interrupted_training_matches_uninterrupted(tmp_path, monkeypatch, sched
         save_interval=1,
         log_interval=1,
     )
-    if mode == "weighted_replacement":
+    if mode in sampling.GROUPED_MODES:
         import datasets
 
         create_source = data_loader.create_torch_dataset
@@ -139,3 +139,162 @@ def test_interrupted_training_matches_uninterrupted(tmp_path, monkeypatch, sched
     # A completed finite plan must not attempt to fetch a fifth batch.
     train.main(dataclasses.replace(interrupted_cfg, resume=True))
     assert session_starts == [(False, 0), (False, 0), (True, 2)]
+
+
+def test_stratified_multi_group_loss_weighting_and_resume(tmp_path, monkeypatch):
+    import datasets
+
+    from openpi.training import reproducibility
+
+    episode_ids = np.array([0] * 16 + [1] * 8, dtype=np.int64)
+    frame_ids = np.column_stack((episode_ids, np.arange(len(episode_ids), dtype=np.int64)))
+
+    class DeterministicMultiEpisodeDataset:
+        def __init__(self, num_samples: int):
+            self._num_samples = num_samples
+            self.hf_dataset = datasets.Dataset.from_dict({"episode_index": episode_ids.tolist()})
+
+        def __len__(self):
+            return self._num_samples
+
+        def __getitem__(self, index: int):
+            ep = int(episode_ids[index])
+            return {
+                "image": {
+                    "base_0_rgb": np.zeros((224, 224, 3), dtype=np.uint8),
+                    "left_wrist_0_rgb": np.zeros((224, 224, 3), dtype=np.uint8),
+                    "right_wrist_0_rgb": np.zeros((224, 224, 3), dtype=np.uint8),
+                },
+                "image_mask": {
+                    "base_0_rgb": np.True_,
+                    "left_wrist_0_rgb": np.True_,
+                    "right_wrist_0_rgb": np.True_,
+                },
+                "state": np.full((2,), 1.0, dtype=np.float32),
+                "actions": np.full((2, 2), -10.0 if ep == 0 else 10.0, dtype=np.float32),
+                "tokenized_prompt": np.zeros((8,), dtype=np.int32),
+                "tokenized_prompt_mask": np.ones((8,), dtype=bool),
+            }
+
+    def tiny_init(cfg, init_rng, mesh, *, resume):
+        del mesh, resume
+        model = TinyModel(init_rng)
+        params = nnx.state(model)
+        tx = optimizer.create_optimizer(cfg.optimizer, cfg.lr_schedule)
+        return (
+            utils.TrainState(
+                step=jnp.array(0),
+                params=params,
+                model_def=nnx.graphdef(model),
+                opt_state=tx.init(params),
+                tx=tx,
+                ema_decay=None,
+                ema_params=None,
+            ),
+            None,
+        )
+
+    def make_source(*args, **kwargs):
+        del args, kwargs
+        return DeterministicMultiEpisodeDataset(len(episode_ids))
+
+    monkeypatch.setattr(train, "init_train_state", tiny_init)
+    monkeypatch.setattr(data_loader, "create_torch_dataset", make_source)
+    monkeypatch.setattr(data_loader, "transform_dataset", lambda ds, *a, **kw: ds)
+    monkeypatch.setattr(
+        reproducibility,
+        "_source_identity",
+        lambda data_config, source: ({"repo_id": "fake_multi", "frames": len(source)}, frame_ids),
+    )
+
+    def run_for(groups, exp_name):
+        captured = {}
+        real_save = checkpoints.save_state
+
+        def capture_save(manager, state, loader, step):
+            real_save(manager, state, loader, step)
+            captured[step] = jax.device_get(state)
+
+        monkeypatch.setattr(checkpoints, "save_state", capture_save)
+        cfg = dataclasses.replace(
+            config.get_config("debug"),
+            checkpoint_base_dir=str(tmp_path),
+            exp_name=exp_name,
+            overwrite=False,
+            sampling_mode="stratified_batch_shuffle",
+            sampling_groups=groups,
+            model_seed=42,
+            data_seed=42001,
+            augmentation_seed=42002,
+            model=dataclasses.replace(
+                config.get_config("debug").model, action_dim=2, action_horizon=2, max_token_len=8
+            ),
+            lr_schedule=optimizer.CosineDecaySchedule(warmup_steps=1, peak_lr=0.1, decay_steps=10, decay_lr=0.01),
+            num_train_steps=4,
+            num_workers=0,
+            batch_size=4,
+            save_interval=2,
+            log_interval=1,
+        )
+        train.main(cfg)
+        return cfg, captured[3]
+
+    _, unit = run_for(
+        (sampling.SamplingGroup("demo", (0,), 50), sampling.SamplingGroup("dagger", (1,), 50)),
+        "unit_lw",
+    )
+    _, scaled = run_for(
+        (
+            sampling.SamplingGroup("demo", (0,), 50, loss_weight=3.0),
+            sampling.SamplingGroup("dagger", (1,), 50, loss_weight=3.0),
+        ),
+        "scaled_lw",
+    )
+    weighted_cfg, weighted = run_for(
+        (
+            sampling.SamplingGroup("demo", (0,), 50, loss_weight=1.0),
+            sampling.SamplingGroup("dagger", (1,), 50, loss_weight=10.0),
+        ),
+        "weighted_lw",
+    )
+    _, reversed_weighted = run_for(
+        (
+            sampling.SamplingGroup("demo", (0,), 50, loss_weight=10.0),
+            sampling.SamplingGroup("dagger", (1,), 50, loss_weight=1.0),
+        ),
+        "reversed_lw",
+    )
+    # Uniform scaling of loss_weight keeps normalized weighted mean invariant.
+    for a, b in zip(jax.tree.leaves(unit.params), jax.tree.leaves(scaled.params), strict=True):
+        np.testing.assert_allclose(a, b, rtol=1e-6, atol=1e-6)
+    # Non-uniform loss_weight pulls parameters toward the higher-weighted group's target.
+    w_pos = float(np.asarray(jax.tree.leaves(weighted.params)[0]).item())
+    w_neg = float(np.asarray(jax.tree.leaves(reversed_weighted.params)[0]).item())
+    assert w_pos > w_neg + 0.1
+    # Interrupted resume with non-uniform loss_weight reproduces bit-for-bit.
+    resumed_states = {}
+    real_save = checkpoints.save_state
+
+    class StopAfterOneError(Exception):
+        pass
+
+    def interrupt(manager, state, loader, step):
+        real_save(manager, state, loader, step)
+        resumed_states[step] = jax.device_get(state)
+        if step == 1:
+            manager.wait_until_finished()
+            manager.close()
+            raise StopAfterOneError
+
+    def capture(manager, state, loader, step):
+        real_save(manager, state, loader, step)
+        resumed_states[step] = jax.device_get(state)
+
+    interrupted = dataclasses.replace(weighted_cfg, exp_name="weighted_interrupted", save_interval=1)
+    monkeypatch.setattr(checkpoints, "save_state", interrupt)
+    with pytest.raises(StopAfterOneError):
+        train.main(interrupted)
+    monkeypatch.setattr(checkpoints, "save_state", capture)
+    train.main(dataclasses.replace(interrupted, resume=True))
+    for a, b in zip(jax.tree.leaves(resumed_states[3].params), jax.tree.leaves(weighted.params), strict=True):
+        np.testing.assert_array_equal(a, b)

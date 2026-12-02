@@ -7,17 +7,19 @@ const {test} = require('node:test');
 
 class Element {
   constructor(tag) { this.tag=tag; this.children=[]; this.dataset={}; this.value=''; this.classList={add(){},remove(){},toggle(){}}; }
+  set value(v) { this._value=String(v); }
+  get value() { return this._value; }
   append(...children) { this.children.push(...children); }
   replaceChildren(...children) { this.children=children; }
   addEventListener() {}
   dispatchEvent() {}
-  querySelector(selector) { const value=selector.match(/^\[value=(.*)\]$/)?.[1]; return this.children.find(el=>el.value===value); }
+  querySelector(selector) { const key=selector.match(/^\[data-key=(.*)\]$/)?.[1]; if(key)return this.querySelectorAll('input').find(el=>el.dataset.key===key); const value=selector.match(/^\[value=(.*)\]$/)?.[1]; return this.children.find(el=>el.value===value); }
   querySelectorAll(tag) { return this.children.flatMap(el=>[...((el.tag===tag||(tag==='input:checked'&&el.tag==='input'&&el.checked))?[el]:[]),...el.querySelectorAll(tag)]); }
 }
 function setup() {
   const elements=new Map(['groups','groups-result','sampling-mode','dataset-candidates','apply-datasets','wandb-mode','auto-norm','allow-busy'].map(id=>[id,new Element('div')]));
   elements.get('sampling-mode').value='weighted_replacement';
-  elements.get('sampling-mode').append(Object.assign(new Element('option'),{value:'weighted_replacement'}));
+  for(const value of ['weighted_replacement','stratified_batch_shuffle','stratified_batch_replacement'])elements.get('sampling-mode').append(Object.assign(new Element('option'),{value}));
   const context=vm.createContext({URLSearchParams,Event:class {},location:{hash:''},document:{
     getElementById:id=>elements.get(id), createElement:tag=>new Element(tag), querySelectorAll:()=>[],
   }});
@@ -41,7 +43,7 @@ test('auto-fill keeps weights, defaults new groups, and compacts episode ranges'
   run('api=async()=>result');
   await run('detectGroups()');
   assert.deepEqual(JSON.parse(run('JSON.stringify(groupInputs())')), [
-    {name:'A',weight:7,episodes:'0-1'}, {name:'B',weight:3,episodes:'4'}, {name:'C',weight:1,episodes:'8'},
+    {name:'A',weight:'7',loss_weight:'1',episodes:'0-1'}, {name:'B',weight:'3',loss_weight:'1',episodes:'4'}, {name:'C',weight:'1',loss_weight:'1',episodes:'8'},
   ]);
   assert.match(elements.get('groups-result').textContent,/4 条 episode/);
   assert.equal(run("JSON.stringify(parseIds(formatIds([5,2,1,0,5])))"),'[0,1,2,5]');
@@ -163,7 +165,7 @@ test('Paper action selector disables absolute without affecting ordinary baselin
 test('GUI checkboxes select T1/T2/T3, lock sampling, rotate assets and restore native mode',()=>{
   const {run,elements,context}=setup();
   for(const id of ['paper-timestamp','paper-correlated','paper-fields','paper-summary','protocol','groups-panel','discover-datasets','new-stats','detect-groups','group-source-help'])elements.set(id,new Element('div'));
-  elements.get('sampling-mode').append(Object.assign(new Element('option'),{value:'weighted_replacement'}));
+  for(const value of ['weighted_replacement','stratified_batch_shuffle','stratified_batch_replacement'])elements.get('sampling-mode').append(Object.assign(new Element('option'),{value}));
   run(`initial={paper_trial:'none',asset_id:'ordinary',assets_dir:'/assets',dataset_root:'/data',action_semantics:'absolute',action_horizon:50};
     protocol={paper_available:true,action_dim:58,model_action_dim:58,action_hz:30,cameras:['base','left','right'],prompt:'Pick tomato.'};
     for(const [key,value] of Object.entries({exp_name:'run01',asset_id:'ordinary',assets_dir:'/assets',action_horizon:'50',rtc_max_delay:'10'}))fields.set(key,{input:Object.assign(document.createElement('input'),{value})});
@@ -215,3 +217,17 @@ test('T3 on the ordinary form preserves selected roots, RTC and group weights',(
   assert.equal(run('JSON.stringify(groupInputs())'),before);
   assert.equal(elements.get('sampling-mode').value,'weighted_replacement');
 });
+
+for(const mode of ['stratified_batch_shuffle','stratified_batch_replacement']){
+  test('group loss weights survive detection and request: '+mode,async()=>{
+    const {context,run}=setup();context.result=detected;
+    run(`$('sampling-mode').value='${mode}';$('groups').replaceChildren();addGroup({name:'A',weight:7,loss_weight:2.5,episodes:[99]});api=async()=>result`);
+    await run('detectGroups()');
+    assert.equal(Number(run('groupInputs()[0].loss_weight')),2.5);
+    const values=JSON.parse(run('JSON.stringify(request().values)'));
+    assert.equal(values.sampling_mode,mode);
+    assert.equal(values.sampling_groups[0].loss_weight,2.5);
+    assert.equal(values.sampling_groups[1].loss_weight,undefined);
+    assert.equal(values.sampling_groups[0].weight,7);
+  });
+}

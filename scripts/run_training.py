@@ -185,7 +185,7 @@ def preflight(config: cfg.TrainConfig, *, require_norm: bool = True) -> dict:
         result["training_episodes"] = len(np.unique(selected.ids[:, 0]))
         result["task_view"] = view.identity()
         result["effective_prompt_examples"] = [selected.vectors(i)["prompt"] for i in (0, len(selected) - 1)]
-    if config.sampling_mode == "weighted_replacement":
+    if config.sampling_mode in sampling.GROUPED_MODES:
         if view is not None:
             ids, counts = np.unique(selected.ids[:, 0], return_counts=True)
             windows = dict(zip(ids.tolist(), counts.tolist(), strict=True))
@@ -197,7 +197,7 @@ def preflight(config: cfg.TrainConfig, *, require_norm: bool = True) -> dict:
                 for row in episodes
                 if (count := sampling.complete_window_count(row["length"], horizon))
             }
-        result["sampling"] = weighted_sampling_report(config.sampling_groups, windows)
+        result["sampling"] = weighted_sampling_report(config.sampling_groups, windows, config=config)
     if require_norm:
         check_norm(config, result)
     return result
@@ -226,7 +226,7 @@ def preflight_collection(config, *, require_norm=True):
         "episode_mappings": [{"root": item["root"], "local_to_global": item["mapping"]} for item in layout],
     }
     paper_windows = hasattr(config.data, "paper_contract")
-    if paper_windows or config.sampling_mode == "weighted_replacement":
+    if paper_windows or config.sampling_mode in sampling.GROUPED_MODES:
         horizon = config.model.action_horizon if paper_windows else 1
         windows = {
             item["mapping"][row["episode_index"]]: count
@@ -236,18 +236,25 @@ def preflight_collection(config, *, require_norm=True):
         }
         if paper_windows:
             result["training_windows"] = sum(windows.values())
-        if config.sampling_mode == "weighted_replacement":
-            result["sampling"] = weighted_sampling_report(config.sampling_groups, windows)
+        if config.sampling_mode in sampling.GROUPED_MODES:
+            result["sampling"] = weighted_sampling_report(config.sampling_groups, windows, config=config)
     if require_norm:
         check_norm(config, result)
     return result
 
 
-def weighted_sampling_report(groups, windows):
+def weighted_sampling_report(groups, windows, *, config=None):
     # One entry per episode suffices to check exact episode membership and valid probabilities.
     sampling.group_frame_weights(np.asarray(list(windows), dtype=np.int64), groups)
+    probabilities = sampling.group_probabilities(groups)
+    mode = config.sampling_mode if config else "weighted_replacement"
+    quotas = (
+        sampling.stratified_batch_quotas(probabilities, batch_size=config.batch_size, num_steps=config.num_train_steps)
+        if mode in sampling.STRATIFIED_MODES
+        else None
+    )
     return {
-        "mode": "weighted_replacement",
+        "mode": mode,
         "eligible_windows": sum(windows.values()),
         "groups": [
             {
@@ -255,9 +262,15 @@ def weighted_sampling_report(groups, windows):
                 "episodes": list(group.episodes),
                 "weight": group.weight,
                 "probability": probability,
+                **({"loss_weight": group.loss_weight} if group.loss_weight != 1.0 else {}),
+                **(
+                    {"batch_quota_range": [int(quotas[:, i].min()), int(quotas[:, i].max())]}
+                    if quotas is not None
+                    else {}
+                ),
                 "eligible_windows": sum(windows[episode] for episode in group.episodes),
             }
-            for group, probability in zip(groups, sampling.group_probabilities(groups).tolist(), strict=True)
+            for i, (group, probability) in enumerate(zip(groups, probabilities.tolist(), strict=True))
         ],
     }
 

@@ -22,6 +22,7 @@ import openpi.training.checkpoints as _checkpoints
 import openpi.training.config as _config
 import openpi.training.data_loader as _data_loader
 import openpi.training.optimizer as _optimizer
+import openpi.training.sampling as _sampling
 import openpi.training.sharding as sharding
 import openpi.training.tracking as tracking
 import openpi.training.utils as training_utils
@@ -117,27 +118,41 @@ def train_step(
     config: _config.TrainConfig,
     rng: at.KeyArrayLike,
     state: training_utils.TrainState,
-    batch: tuple[_model.Observation, _model.Actions],
+    batch: (
+        tuple[_model.Observation, _model.Actions] | tuple[_model.Observation, _model.Actions, at.Float[at.Array, "*b"]]
+    ),
 ) -> tuple[training_utils.TrainState, dict[str, at.Array]]:
     model = nnx.merge(state.model_def, state.params)
     model.train()
 
     @at.typecheck
     def loss_fn(
-        model: _model.BaseModel, rng: at.KeyArrayLike, observation: _model.Observation, actions: _model.Actions
+        model: _model.BaseModel,
+        rng: at.KeyArrayLike,
+        observation: _model.Observation,
+        actions: _model.Actions,
+        loss_weights: at.Float[at.Array, "*b"] | None = None,
     ):
         kwargs = {}
         if config.augmentation_seed is not None:
             kwargs["augmentation_rng"] = jax.random.fold_in(jax.random.key(config.augmentation_seed), state.step)
         chunked_loss = model.compute_loss(rng, observation, actions, train=True, **kwargs)
-        return jnp.mean(chunked_loss)
+        if loss_weights is None:
+            return jnp.mean(chunked_loss)
+        per_sample = jnp.mean(chunked_loss, axis=tuple(range(1, chunked_loss.ndim)))
+        weights = loss_weights.astype(per_sample.dtype)
+        return jnp.sum(per_sample * weights) / jnp.sum(weights)
 
     train_rng = jax.random.fold_in(rng, state.step)
-    observation, actions = batch
+    if len(batch) == 3:
+        observation, actions, loss_weights = batch
+    else:
+        observation, actions = batch
+        loss_weights = None
 
     # Filter out frozen params.
     diff_state = nnx.DiffState(0, config.trainable_filter)
-    loss, grads = nnx.value_and_grad(loss_fn, argnums=diff_state)(model, train_rng, observation, actions)
+    loss, grads = nnx.value_and_grad(loss_fn, argnums=diff_state)(model, train_rng, observation, actions, loss_weights)
 
     params = state.params.filter(config.trainable_filter)
     updates, new_opt_state = state.tx.update(grads, state.opt_state, params)
@@ -233,7 +248,7 @@ def main(config: _config.TrainConfig):
             shuffle=True,
         )
         sampling_summary = None
-        if config.sampling_mode in ("epoch_shuffle", "weighted_replacement"):
+        if config.sampling_mode in _sampling.PLAN_MODES:
             sampling_summary = data_loader.prepare_reproducibility(config, resuming=resuming)
         train_state, train_state_sharding = init_train_state(config, init_rng, mesh, resume=resuming)
         jax.block_until_ready(train_state)
@@ -250,7 +265,7 @@ def main(config: _config.TrainConfig):
         with tracking.session(config, resuming=resuming, start_step=start_step):
             if sampling_summary is not None:
                 wandb.run.summary.update({f"sampling/{key}": value for key, value in sampling_summary.items()})
-            if config.sampling_mode in ("epoch_shuffle", "weighted_replacement"):
+            if config.sampling_mode in _sampling.PLAN_MODES:
                 data_loader.seek(start_step)
                 logging.info(
                     "Sampling resumes at completed step %d / sample position %d",
@@ -301,15 +316,7 @@ def main(config: _config.TrainConfig):
             logging.info("Waiting for checkpoint manager to finish")
             checkpoint_manager.wait_until_finished()
             if sampling_summary is not None:
-                consumed = config.num_train_steps * config.batch_size
-                frames = sampling_summary["dataset_frames"]
-                wandb.run.summary.update(
-                    {
-                        "sampling/consumed_samples": consumed,
-                        "sampling/consumed_unique_frames": min(consumed, frames),
-                        "sampling/consumed_coverage": min(consumed, frames) / frames,
-                    }
-                )
+                wandb.run.summary.update(data_loader.sampling_progress(config.num_train_steps))
 
     finally:
         checkpoint_manager.close()

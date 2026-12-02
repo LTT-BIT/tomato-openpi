@@ -35,7 +35,8 @@ SHARPA_BASE = "training_configs.experiments.tomato_sharpa.baseline.tomato_fr3_sh
 
 
 @pytest.mark.parametrize("source_count", [1, 3])
-def test_sharpa_baseline_t3_rtc_and_weighted_sampling_accept_selected_paths(tmp_path, source_count):
+@pytest.mark.parametrize("mode", sampling.GROUPED_MODES)
+def test_sharpa_baseline_t3_rtc_and_weighted_sampling_accept_selected_paths(tmp_path, source_count, mode):
     defaults = ui.defaults(SHARPA_BASE)
     assert defaults["protocol"]["paper_available"]
     assert defaults["values"]["action_semantics"] == "absolute"
@@ -49,21 +50,27 @@ def test_sharpa_baseline_t3_rtc_and_weighted_sampling_accept_selected_paths(tmp_
         "action_semantics": "delta",
         "paper_trial": "t3",
         "rtc_max_delay": 10,
-        "sampling_mode": "weighted_replacement",
-        "sampling_groups": [{"name": "selected", "episodes": list(range(source_count)), "weight": 1}],
+        "sampling_mode": mode,
+        "sampling_groups": [
+            {"name": "selected", "episodes": list(range(source_count)), "weight": 1, "loss_weight": 1.5}
+        ],
     }
     config = ui.config_from_source(ui.personal_source(SHARPA_BASE, "test", values), SHARPA_BASE, "saved.py")
     assert [spec.root for spec in config.data.lerobot_datasets] == roots
     assert config.model.paper_mode == "timestamp_zscore_arms"
     assert config.model.paper_beta == 0.5
     assert config.model.rtc_max_delay == 10
-    assert config.sampling_mode == "weighted_replacement"
+    assert config.sampling_mode == mode
+    assert config.sampling_groups[0].loss_weight == 1.5
     assert config.sampling_groups[0].episodes == tuple(range(source_count))
 
 
+@pytest.mark.parametrize("mode", sampling.STRATIFIED_MODES)
 @pytest.mark.parametrize("prompt_mode", ["stage", "global"])
 @pytest.mark.parametrize("video_views", [3, 4])
-def test_training_input_options_survive_paper_and_personal_configs(prompt_mode, video_views, tmp_path, monkeypatch):
+def test_training_input_options_survive_paper_and_personal_configs(
+    mode, prompt_mode, video_views, tmp_path, monkeypatch
+):
     monkeypatch.setenv("PI05_IN_HAND204_BUNDLE", str(tmp_path / "missing"))
     monkeypatch.setenv("PI05_VISUAL_MEMORY_FRAMES", "4")
     module = ui.DEFAULT_AB_MODULE
@@ -75,9 +82,19 @@ def test_training_input_options_survive_paper_and_personal_configs(prompt_mode, 
     if (prompt_mode, video_views) != ("stage", 4):
         with pytest.raises(ValueError, match="asset_id"):
             ui.apply_overrides(source, values)
-    values.update(asset_id="smoke_config", paper_trial="t3")
+    values.update(
+        asset_id="smoke_config",
+        paper_trial="t3",
+        sampling_mode=mode,
+        sampling_groups=[
+            {"name": "demo", "episodes": [0], "weight": 7},
+            {"name": "dagger", "episodes": [1], "weight": 3, "loss_weight": 2},
+        ],
+    )
     saved = ui.personal_source(module, "test", values)
     config = ui.config_from_source(saved, module, "saved.py")
+    assert config.sampling_mode == mode
+    assert [group.loss_weight for group in config.sampling_groups] == [1, 2]
     assert len(config.model.image_keys) == len(config.policy_metadata["camera_keys"]) == video_views
     assert not hasattr(config.model, "memory")
     assert fixed_global_prompt(config.data) == (GOAL if prompt_mode == "global" else None)
