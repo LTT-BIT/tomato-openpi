@@ -43,8 +43,6 @@ class HybridConfig(Pi0FlashDeltaT3Config):
         super().__post_init__()
         if self.network_architecture not in ("transformer", "mamba") or self.output_format not in ("flash", "pi05"):
             raise ValueError("Choose transformer/mamba and flash/pi05 independently")
-        if self.output_format == "pi05" and (self.timestamp or self.correlation_beta):
-            raise ValueError("π0.5输出暂不支持FLASH的54点归一化或406维系数噪声, 请关闭两项T3")
         if self.network_architecture == "mamba":
             for name in (
                 "mamba_depth",
@@ -95,7 +93,10 @@ def init_codec(model, config):
     model.timestamp = config.timestamp
     model.beta = config.correlation_beta
     for name, value in load(config).items():
-        setattr(model, "t3_" + name, nnx.Variable(jnp.asarray(value)))
+        # Like main's PaperNoise, beta=0 needs no device correlation state.
+        # Orbax also disallows zero-sized leaves in full training checkpoints.
+        if value.size:
+            setattr(model, "t3_" + name, nnx.Variable(jnp.asarray(value)))
 
 
 class MambaCondition:
@@ -154,7 +155,28 @@ class MambaFlash(MambaCondition, Pi0FlashDeltaT3):
 
 
 class ActionOutput:
-    codec = Pi0FlashDeltaT3.codec
+    def codec(self, values, anchor, indices, *, inverse=False):
+        from openpi.shared.flash_delta_t3 import decode
+        from openpi.shared.flash_delta_t3 import encode
+
+        del indices  # The action bundle has exactly the 50 predicted positions.
+        return (decode if inverse else encode)(
+            values,
+            anchor,
+            self.t3_mean.value,
+            self.t3_std.value,
+            self.t3_low.value,
+            self.t3_high.value,
+            timestamp=self.timestamp,
+            delta=self.delta,
+        )
+
+    def noise(self, rng, shape):
+        # main's PaperNoise prior: time-major flattened action correlation.
+        value = jax.random.normal(rng, shape)
+        if not self.beta:
+            return value
+        return (value.reshape(*shape[:-2], 2900) @ self.t3_cholesky.value.T).reshape(shape)
 
     def loss_components(self, rng, observation, *, history, target_ext, train=False, augmentation_rng=None):
         actions = self.codec(target_ext[:, 2:52], history[:, -1], slice(2, 52))
@@ -188,7 +210,7 @@ class MambaActions(ActionOutput, MambaCondition, model_lib.BaseModel):
             train=train,
             image_keys=self.image_keys,
         )
-        epsilon = jax.random.normal(noise_rng, actions.shape)
+        epsilon = self.noise(noise_rng, actions.shape)
         time = jax.random.beta(time_rng, 1.5, 1, actions.shape[:-2]) * 0.999 + 0.001
         noisy = time[:, None, None] * epsilon + (1 - time[:, None, None]) * actions
         _, condition = self.encode_condition(observation)
@@ -203,7 +225,7 @@ class MambaActions(ActionOutput, MambaCondition, model_lib.BaseModel):
             raise ValueError("num_steps must be a positive static integer")
         observation = model_lib.preprocess_observation(None, observation, train=False, image_keys=self.image_keys)
         _, condition = self.encode_condition(observation)
-        x = jax.random.normal(rng, (observation.state.shape[0], self.action_horizon, self.action_dim))
+        x = self.noise(rng, (observation.state.shape[0], self.action_horizon, self.action_dim))
 
         def advance(i, actions):
             time = jnp.full((actions.shape[0],), 1.0 - i / num_steps)

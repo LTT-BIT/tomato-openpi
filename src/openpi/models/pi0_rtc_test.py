@@ -21,6 +21,8 @@ from openpi.shared import nnx_utils
 class FlowProbe:
     """Replace only the network; run the actual Pi0 loss and sampler."""
 
+    noise = pi0.Pi0.noise
+
     def __init__(self, max_delay=3, prediction=None):
         self.image_keys = _model.IMAGE_KEYS
         self.rtc_max_delay = max_delay

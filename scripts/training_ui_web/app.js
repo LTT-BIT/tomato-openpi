@@ -11,7 +11,8 @@ const statusNames = {queued:'等待中', running:'运行中', completed:'训练�
 const definitions = {
   identity: [['owner','配置负责人','text'],['exp_name','实验名称','text']],
   data: [['dataset_root','数据集目录（每行一个，可先添加父目录再识别）','paths'],['repo_id','数据集 repo_id','text'],['dataset_version','数据版本','text'],['sources','数据来源（每行一项）','lines'],['assets_dir','归一化统计父目录','path'],['asset_id','统计名称 asset_id','text']],
-  train: [['network_architecture','动作专家网络','network-architecture'],['output_format','模型预测格式','output-format'],['prompt_mode','Prompt 选择','prompt-mode'],['global_prompt','整体英文 Prompt（切回单一模式时保留）','text'],['video_views','图像输入','video-views'],['action_semantics','动作表示','action-semantics'],['batch_size','全局 batch size','int'],['num_train_steps','训练步数','int'],['peak_lr','峰值学习率','float'],['decay_lr','末尾学习率','float'],['warmup_steps','Warmup 步数','int'],['decay_steps','学习率衰减步数','int'],['num_workers','数据 workers','int'],['fsdp_devices','FSDP 分片数','int'],['action_horizon','动作 horizon','int'],['rtc_max_delay','Train RTC 最大延迟（动作步，0=关闭）','int']],
+  algorithm: [['network_architecture','动作专家网络','network-architecture'],['output_format','模型预测格式','output-format'],['prompt_mode','Prompt 选择','prompt-mode'],['global_prompt','整体英文 Prompt（切回单一模式时保留）','text'],['video_views','图像输入','video-views'],['action_semantics','动作表示','action-semantics']],
+  train: [['batch_size','全局 batch size','int'],['num_train_steps','训练步数','int'],['peak_lr','峰值学习率','float'],['decay_lr','末尾学习率','float'],['warmup_steps','Warmup 步数','int'],['decay_steps','学习率衰减步数','int'],['num_workers','数据 workers','int'],['fsdp_devices','FSDP 分片数','int'],['action_horizon','动作 horizon','int'],['rtc_max_delay','Train RTC 最大延迟（动作步，0=关闭）','int']],
   advanced: [['log_interval','日志间隔','int'],['save_interval','权重保存间隔','int'],['keep_period','长期保留间隔（空=关闭）','optional-int'],['seed','总 seed','int'],['model_seed','模型 seed','int'],['data_seed','采样 seed','int'],['augmentation_seed','增强 seed','int'],['weight_decay','Weight decay','float'],['clip_gradient_norm','梯度裁剪','float'],['save_before_step','分阶段保存切换步数','int'],['save_steps_before','切换前保存步数（逗号分隔）','ints'],['save_interval_after','切换后保存间隔','int']],
   runtime: [['weight_path','基础权重 params 路径 / URL','path'],['project_name','W&B 项目','text'],['stats_batch_size','统计计算 batch size','int']],
 };
@@ -64,13 +65,7 @@ function addField(container, definition, value, original) {
   input.addEventListener('input',()=>{input.classList.toggle('changed',original!==undefined&&input.value!==(Array.isArray(original)?original.join(type==='lines'?'\n':', '):String(original??'')));updatePath();});
   if(key==='dataset_root')input.addEventListener('input',()=>{$('groups-result').textContent='数据目录已变更，请重新读取或核对分组编号。';});
   if(key==='action_horizon'){input.addEventListener('change',()=>{if(Number(input.value)!==initial.action_horizon)independentStats();});}
-  if(key==='network_architecture'||key==='output_format')input.addEventListener('change',()=>{
-    if(fields.get('output_format').input.value==='pi05'&&(flashTimestamp||flashBeta)){
-      flashTimestamp=false;flashBeta=0;$('flash-timestamp').checked=false;$('flash-correlated').checked=false;
-      notice('π0.5动作输出使用普通全局归一化和动作空间高斯，已关闭FLASH专属T3；三四路、Prompt和动作表示均可独立选择。');
-    }
-    changeFlashFeatures();
-  });
+  if(key==='network_architecture'||key==='output_format')input.addEventListener('change',changeFlashFeatures);
   if(key==='action_semantics')input.addEventListener('change',()=>{
     const old=input.dataset.previous||initial.action_semantics, name=fields.get('exp_name').input;
     if(name.value.includes('_'+old+'_'))name.value=name.value.replace('_'+old+'_','_'+input.value+'_');
@@ -90,11 +85,10 @@ function addField(container, definition, value, original) {
 function fillForm(result) {
   $('dataset-candidates').replaceChildren();$('apply-datasets').classList.add('hidden');
   $('groups-result').textContent='';
-  const featurePanel=$('flash-features');
   initial=result.values;flashTimestamp=initial.flash_timestamp??false;flashBeta=initial.flash_correlation_beta??0;sourceHash=result.source_sha256;protocol=result.protocol;fields.clear();
   for(const [section,defs] of Object.entries(definitions)){
     const container=$(section+'-fields');container.replaceChildren();
-    for(const definition of defs){const key=definition[0];if((section==='advanced'||['network_architecture','output_format','prompt_mode','video_views','global_prompt'].includes(key))&&!(key in initial))continue;let value=initial[key];if(key==='dataset_root')value=(initial.dataset_roots||[initial.dataset_root]).join('\n');if(key==='owner')value=result.owner;if(key==='exp_name')value=result.suggested_exp_name;if(key==='stats_batch_size')value=512;addField(container,definition,value,initial[key]);if(key==='action_semantics')container.append(featurePanel);}
+    for(const definition of defs){const key=definition[0];if((section==='advanced'||['network_architecture','output_format','prompt_mode','video_views','global_prompt'].includes(key))&&!(key in initial))continue;let value=initial[key];if(key==='dataset_root')value=(initial.dataset_roots||[initial.dataset_root]).join('\n');if(key==='owner')value=result.owner;if(key==='exp_name')value=result.suggested_exp_name;if(key==='stats_batch_size')value=512;addField(container,definition,value,initial[key]);}
   }
   if(fields.has('global_prompt'))fields.get('global_prompt').input.disabled=fields.get('prompt_mode').input.value!=='global';
   syncFlashFeatures();renderProtocol();
@@ -112,12 +106,13 @@ function renderProtocol(){
   if(protocol.task_view)$('protocol').append(node('div','保留来源配置的任务筛选 / prompt 规则（见最终配置）。柠檬数据沿用已记录的 209 条筛选。'));
 }
 function syncFlashFeatures(){
-  const enabled=protocol.flash_features_available&&(!fields.has('output_format')||fields.get('output_format').input.value==='flash');
+  const enabled=protocol.flash_features_available;
   $('flash-features').classList.toggle('hidden',!protocol.flash);
   $('flash-timestamp').checked=flashTimestamp;
   $('flash-correlated').checked=flashBeta>0;
   $('flash-timestamp').disabled=!enabled;$('flash-correlated').disabled=!enabled;
-  $('flash-features-help').textContent=enabled?`两项独立于 Absolute / Delta、图像路数和 Prompt 模式。归一化作用于54点双臂时域，双手保持全局 quantile；相关高斯仅作用于训练系数扰动（β=${flashBeta>0?flashBeta:0.5}），推理无随机噪声。切换选项使用独立统计和新实验名，RTC=0。`:(protocol.flash_features_available?'π0.5输出暂不支持FLASH的54点时域统计及406维系数噪声。这两项已禁用；支持普通高斯、全局归一化及Absolute/Delta。':'这两个算法选项仅用于30Hz FLASH全参。');
+  const pi05=fields.has('output_format')&&fields.get('output_format').input.value==='pi05';
+  $('flash-features-help').textContent=enabled?`两项独立于网络、Absolute / Delta、图像路数和 Prompt 模式。双臂采用${pi05?'50步动作':'54点时域'}逐时间步 Z-score，双手保持全局 quantile。${pi05?'相关高斯用于训练和推理的50×58动作起始噪声（2900维）':'相关高斯仅用于训练系数扰动（406维），推理无随机噪声'}，β=${flashBeta>0?flashBeta:0.5}。切换后需重新计算独立统计，RTC=0。`:'当前来源配置不开放这两个T3选项，请选择Sharpa网络与输出组合入口。';
 }
 function changeFlashFeatures(){
   if(!protocol.flash_features_available)throw Error('当前配置不支持FLASH算法选项');

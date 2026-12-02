@@ -10,6 +10,7 @@ from openpi.models.pi0_flash_delta_t3 import FlashDeltaT3WeightLoader
 from openpi.models.pi0_flash_delta_t3 import Pi0FlashDeltaT3Config
 from openpi.models.pi0_flash_mamba import HybridConfig
 from openpi.models.pi0_flash_mamba import HybridWeightLoader
+from openpi.shared.flash_delta_t3 import ACTION_VERSION
 from openpi.shared.flash_delta_t3 import VERSION
 from openpi.training.weight_loaders import PartialCheckpointWeightLoader
 
@@ -47,8 +48,6 @@ def configure(
     output = current_output if output_format is None else output_format
     if network not in ("transformer", "mamba") or output not in ("flash", "pi05"):
         raise ValueError("Choose transformer/mamba and flash/pi05")
-    if output == "pi05" and (flash_timestamp or flash_correlation_beta):
-        raise ValueError("π0.5输出暂不支持FLASH的T3统计, 请关闭逐时间步归一化和相关噪声")
     selected = {
         "action_semantics": action_semantics,
         "flash_timestamp": flash_timestamp,
@@ -96,7 +95,7 @@ def configure(
         loader = HybridWeightLoader(
             config.weight_loader.params_path, network, config.weight_loader.skip_on_mismatch_regex
         )
-        metadata["flash_t3_version"] = VERSION
+        metadata["flash_t3_version"] = ACTION_VERSION if output == "pi05" else VERSION
     elif action_semantics == "absolute" and not flash_timestamp and beta == 0:
         model = Pi0FlashConfig(**args)
         loader = PartialCheckpointWeightLoader(

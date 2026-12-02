@@ -6,6 +6,7 @@ import numpy as np
 ARMS = np.r_[0:7, 29:36]
 MASK = np.isin(np.arange(58), ARMS)
 VERSION = "flash-action-t3-time-v2"
+ACTION_VERSION = "pi05-action-t3-time-v1"
 
 
 def encode(values, anchor, mean, std, low, high, *, timestamp, delta=True):

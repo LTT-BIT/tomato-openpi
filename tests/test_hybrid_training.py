@@ -62,10 +62,18 @@ def test_real_update_and_complete_recovery(tmp_path, monkeypatch, network, outpu
 
 
 @pytest.mark.parametrize(
-    ("network", "output", "action", "views", "prompt"),
-    product(("transformer", "mamba"), ("flash", "pi05"), ("absolute", "delta"), (3, 4), ("stage", "global")),
+    ("network", "output", "action", "views", "prompt", "timestamp", "beta"),
+    product(
+        ("transformer", "mamba"),
+        ("flash", "pi05"),
+        ("absolute", "delta"),
+        (3, 4),
+        ("stage", "global"),
+        (False, True),
+        (0.0, 0.5),
+    ),
 )
-def test_independent_inputs_and_personal_snapshot(tmp_path, network, output, action, views, prompt):
+def test_independent_inputs_and_personal_snapshot(tmp_path, network, output, action, views, prompt, timestamp, beta):
     base = ui.source_config(MODULE)
     values = {
         **ui.config_values(base),
@@ -74,6 +82,8 @@ def test_independent_inputs_and_personal_snapshot(tmp_path, network, output, act
         "action_semantics": action,
         "video_views": views,
         "prompt_mode": prompt,
+        "flash_timestamp": timestamp,
+        "flash_correlation_beta": beta,
         "assets_dir": str(tmp_path),
         "asset_id": "independent",
     }
@@ -88,7 +98,15 @@ def test_independent_inputs_and_personal_snapshot(tmp_path, network, output, act
     restored = scope["build_config"]()
     assert restored.model == config.model
     assert restored.weight_loader == config.weight_loader
-    if (network, output, action, views, prompt) != ("transformer", "flash", "absolute", 3, "stage"):
+    if (network, output, action, views, prompt, timestamp, beta) != (
+        "transformer",
+        "flash",
+        "absolute",
+        3,
+        "stage",
+        False,
+        0.0,
+    ):
         with pytest.raises(ValueError, match="asset_id"):
             ui.apply_overrides(base, {**values, "asset_id": base.data.assets.asset_id})
 
@@ -102,8 +120,11 @@ def test_mamba_flash_t3_stays_in_coefficient_space(tmp_path, timestamp, beta):
     arrays = load(config.model)
     assert arrays["mean"].shape == (54, 58)
     assert arrays["cholesky"].shape == (406, 406)
-    with pytest.raises(ValueError, match="π0.5"):
-        ui.apply_overrides(config, {**ui.config_values(config), "output_format": "pi05", "asset_id": "wrong_output"})
+    other = ui.apply_overrides(config, {**ui.config_values(config), "output_format": "pi05", "asset_id": "pi05_output"})
+    assert other.model.timestamp == timestamp
+    assert other.model.correlation_beta == beta
+    with pytest.raises(ValueError, match="digest"):
+        load(replace(other.model, t3_assets=config.model.t3_assets, t3_sha256=config.model.t3_sha256))
     with pytest.raises(ValueError, match="Network/output"):
         native.preflight(
             replace(
