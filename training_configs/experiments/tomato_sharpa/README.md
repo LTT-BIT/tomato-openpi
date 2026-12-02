@@ -597,7 +597,7 @@ bash scripts/python.sh -m scripts.prepare_sharpa_bc \
   --demo-weight 7 --bc-weight 3 --batch-size 256 --steps 20000
 ```
 
-工具核对输入、全文件哈希、BC成品完整清单及示范数量，生成不可覆盖的混训manifest和Git忽略的个人Python配置。训练服务器更新代码并重启UI后，在“本地个人配置”中刷新并选择该配置；数据与动作协议由清单固定，比例、batch和学习率可在新实验中调整。默认7:3只是可修改的初始值，不表示已确定研究最优比例。正式来源尚未准备好时不创建伪就绪清单。
+工具核对输入、全文件哈希、BC成品完整清单及示范数量，生成不可覆盖的混训manifest和Git忽略的个人Python配置。训练服务器更新代码并重启UI后，在“本地个人配置”中刷新并选择该配置；数据与动作协议由清单固定，比例、batch和学习率可在新实验中调整。当前实验约定：示范／BC默认7:3，5:5作为对照，两组额外Loss权重均为1。UI“采样策略”中直接修改demo和bc的采样权重；7和3、70和30等价，5和5表示等比例。改变比例使用新实验名，不接续另一配比的optimizer和采样计划；数据与动作协议相同且统计绑定通过时可以复用联合统计。对照保持相同数据、初始化及训练预算。正式来源尚未准备好时不创建伪就绪清单；待数据处理、审核、发布及训练前验收完成后，再由用户显式启动正式训练。
 
 ```bash
 MODULE=training_configs.experiments.tomato_sharpa.template.mengxiang.sharpa_demo209_bc_r1
