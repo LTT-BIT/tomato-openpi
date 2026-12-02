@@ -119,7 +119,9 @@ def train_step(
     rng: at.KeyArrayLike,
     state: training_utils.TrainState,
     batch: (
-        tuple[_model.Observation, _model.Actions] | tuple[_model.Observation, _model.Actions, at.Float[at.Array, "*b"]]
+        tuple[_model.Observation, _model.Actions]
+        | tuple[_model.Observation, _model.Actions, at.Float[at.Array, "*b"]]
+        | tuple[_model.Observation, _model.Actions, at.Float[at.Array, "*b"], at.Float[at.Array, "*b ah ad"]]
     ),
 ) -> tuple[training_utils.TrainState, dict[str, at.Array]]:
     model = nnx.merge(state.model_def, state.params)
@@ -132,10 +134,13 @@ def train_step(
         observation: _model.Observation,
         actions: _model.Actions,
         loss_weights: at.Float[at.Array, "*b"] | None = None,
+        action_weights: at.Float[at.Array, "*b ah ad"] | None = None,
     ):
         kwargs = {}
         if config.augmentation_seed is not None:
             kwargs["augmentation_rng"] = jax.random.fold_in(jax.random.key(config.augmentation_seed), state.step)
+        if action_weights is not None:
+            kwargs["action_weights"] = action_weights
         chunked_loss = model.compute_loss(rng, observation, actions, train=True, **kwargs)
         if loss_weights is None:
             return jnp.mean(chunked_loss)
@@ -144,7 +149,10 @@ def train_step(
         return jnp.sum(per_sample * weights) / jnp.sum(weights)
 
     train_rng = jax.random.fold_in(rng, state.step)
-    if len(batch) == 3:
+    action_weights = None
+    if len(batch) == 4:
+        observation, actions, loss_weights, action_weights = batch
+    elif len(batch) == 3:
         observation, actions, loss_weights = batch
     else:
         observation, actions = batch
@@ -152,7 +160,9 @@ def train_step(
 
     # Filter out frozen params.
     diff_state = nnx.DiffState(0, config.trainable_filter)
-    loss, grads = nnx.value_and_grad(loss_fn, argnums=diff_state)(model, train_rng, observation, actions, loss_weights)
+    loss, grads = nnx.value_and_grad(loss_fn, argnums=diff_state)(
+        model, train_rng, observation, actions, loss_weights, action_weights
+    )
 
     params = state.params.filter(config.trainable_filter)
     updates, new_opt_state = state.tx.update(grads, state.opt_state, params)

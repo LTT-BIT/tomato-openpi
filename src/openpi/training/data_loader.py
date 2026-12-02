@@ -300,6 +300,10 @@ def create_torch_dataset(
     sampling_mode: str = "legacy",
 ) -> Dataset:
     """Create a dataset for training."""
+    if getattr(data_config, "dagger_bc", False):
+        from openpi.training.dagger_bc import BcDataset
+
+        return BcDataset(data_config, action_horizon)
     repo_id = data_config.repo_id
     if repo_id is None:
         raise ValueError("Repo ID is not set. Cannot create dataset.")
@@ -322,6 +326,8 @@ def create_torch_dataset(
         dataset_repo_id: str, dataset_root: str | None = None
     ) -> tuple[Dataset, lerobot_dataset.LeRobotDatasetMetadata]:
         dataset_meta = lerobot_dataset.LeRobotDatasetMetadata(dataset_repo_id, root=dataset_root)
+        if "dagger.action_mask" in dataset_meta.features:
+            raise ValueError("DAgger data requires the mask-aware Sharpa BC adapter")
         action_hz = data_config.action_hz or dataset_meta.fps
         if not np.isfinite(action_hz) or action_hz <= 0 or action_hz > dataset_meta.fps:
             raise ValueError(
@@ -441,15 +447,17 @@ def transform_dataset(dataset: Dataset, data_config: _config.DataConfig, *, skip
             )
         norm_stats = data_config.norm_stats
 
-    return TransformedDataset(
-        dataset,
-        [
-            *data_config.repack_transforms.inputs,
-            *data_config.data_transforms.inputs,
-            _transforms.Normalize(norm_stats, use_quantiles=data_config.use_quantile_norm),
-            *data_config.model_transforms.inputs,
-        ],
-    )
+    pipeline = [
+        *data_config.repack_transforms.inputs,
+        *data_config.data_transforms.inputs,
+        _transforms.Normalize(norm_stats, use_quantiles=data_config.use_quantile_norm),
+        *data_config.model_transforms.inputs,
+    ]
+    if getattr(data_config, "dagger_bc", False):
+        from openpi.training.dagger_bc import PreserveSupervision
+
+        return TransformedDataset(dataset, [PreserveSupervision(_transforms.compose(pipeline))])
+    return TransformedDataset(dataset, pipeline)
 
 
 def transform_iterable_dataset(
@@ -986,7 +994,14 @@ class DataLoaderImpl(DataLoader):
 
     def __iter__(self):
         for batch in self._data_loader:
-            if "loss_weight" in batch:
+            if "bc_action_weight" in batch:
+                yield (
+                    _model.Observation.from_dict(batch),
+                    batch["actions"],
+                    batch.get("loss_weight", np.ones(batch["actions"].shape[0], np.float32)),
+                    batch["bc_action_weight"],
+                )
+            elif "loss_weight" in batch:
                 yield _model.Observation.from_dict(batch), batch["actions"], batch["loss_weight"]
             else:
                 yield _model.Observation.from_dict(batch), batch["actions"]

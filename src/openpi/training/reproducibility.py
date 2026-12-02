@@ -96,6 +96,8 @@ def _code_inventory(config, *, root: pathlib.Path | None = None) -> dict[str, st
 
 
 def _source_identity(data_config: _config.DataConfig, source: Any) -> tuple[dict, np.ndarray]:
+    if getattr(data_config, "dagger_bc", False):
+        return source.source_identity()
     if data_config.repo_id == "fake":
         size = len(source)
         return {"repo_id": "fake", "frames": size}, np.column_stack((np.zeros(size, dtype=np.int64), np.arange(size)))
@@ -181,6 +183,13 @@ def _training_contract(config: _config.TrainConfig, data_config: _config.DataCon
         "use_quantile_norm": data_config.use_quantile_norm,
         "video_backend": data_config.video_backend,
     }
+    if getattr(data_config, "dagger_bc", False):
+        values["data_transforms"]["bc_supervision"] = {
+            "version": "sharpa_demo_dagger_bc_v1",
+            "roles": data_config.source_roles,
+            "delta_arms": data_config.delta_arms,
+            "video_views": data_config.video_views,
+        }
     if global_prompt := getattr(data_config, "global_prompt", None):
         values["data_transforms"]["global_prompt"] = global_prompt
     if getattr(data_config, "paper_bundle_sha256", None):

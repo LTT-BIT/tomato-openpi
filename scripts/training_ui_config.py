@@ -480,6 +480,16 @@ def apply_overrides(config, values: dict):
     }
     if missing := required - set(values):
         raise ValueError(f"缺少参数: {sorted(missing)}")
+    if getattr(config.data.base_config, "dagger_bc", False):
+        original = config_values(config)
+        frozen = ("dataset_root", "repo_id", "dataset_version", "sources", "action_horizon", "action_semantics")
+        if any(values.get(key, original[key]) != original[key] for key in frozen):
+            raise ValueError("BC数据和动作协议由冻结混训清单绑定，请发布新清单")
+        roots = values.get("dataset_roots", [values["dataset_root"]])
+        if roots != [spec.root for spec in config.data.lerobot_datasets]:
+            raise ValueError("BC数据目录顺序由冻结混训清单绑定")
+        if values.get("rtc_max_delay", 0) or values.get("paper_trial", "none") != "none":
+            raise ValueError("BC v1当前使用普通π0.5与RTC=0")
     paper_trial = values.get("paper_trial", selected_trial(config))
     if not isinstance(paper_trial, str):
         raise ValueError("paper_trial 必须为字符串")

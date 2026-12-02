@@ -236,7 +236,7 @@ def test_current_rgb_t3_statistics_loading_and_jitted_rtc_update(tmp_path, monke
             }
             for frame in range(length)
         )
-    metadata = SimpleNamespace(fps=30, tasks=dict(enumerate(TASKS)))
+    metadata = SimpleNamespace(fps=30, tasks=dict(enumerate(TASKS)), features=features)
     dataset = SimpleNamespace(root=root, meta=metadata, hf_dataset=datasets.Dataset.from_dict(ids))
 
     class SyntheticSource:

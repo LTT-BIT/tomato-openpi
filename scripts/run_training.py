@@ -104,6 +104,8 @@ def validate_config(config: cfg.TrainConfig) -> None:
 def preflight(config: cfg.TrainConfig, *, require_norm: bool = True) -> dict:
     """Check metadata/statistics without constructing models or downloading tokenizers."""
     validate_config(config)
+    if custom := getattr(config.data, "preflight", None):
+        return custom(config, require_norm=require_norm)
     metadata = config.policy_metadata
     if metadata.get("dataset_release_required"):
         raise FileNotFoundError("Select a prepared dataset release for this tomato task")

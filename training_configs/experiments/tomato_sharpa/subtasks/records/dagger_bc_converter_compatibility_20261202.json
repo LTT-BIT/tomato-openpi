@@ -1,0 +1,35 @@
+{
+  "producer_commit": "e702f1f64fd5ec0ecf4d55813b4b67a045947772",
+  "mcap_recordings": 2,
+  "reference_chunks_matched": 80,
+  "bitwise_equal": true,
+  "schema": "sharpa_bc_converter_compatibility_v1",
+  "date": "2026-12-02",
+  "producer_repository": "ma39nong/convert_data_job-worker",
+  "producer_branch": "dagger-convert-ui",
+  "input_kind": "synthetic ROS2 CDR MCAP with H264 RGB; not robot recordings",
+  "intervention_counts": [
+    3,
+    5
+  ],
+  "producer_pipeline": "Engine discovery -> ordinary idle cleaning -> BC export -> two-episode batch",
+  "camera_views": 3,
+  "reference_reader": "convest.dagger.export.load_action_chunk(horizon=50, episode_index=...)",
+  "fixture_sha256": "161c950b86dff1be2d02fb10e5d8d25daa0a1047541db83504abae0e19fdf7d9",
+  "comparison": "all eligible starts in both batch episodes; canonical absolute actions and per-dimension weights bitwise equal after masking",
+  "reference_sha256": "25cf91113a7577572e011ffabae6169b9dcc2f9dd86c7dfeaea9ec46cdcec817",
+  "scope": {
+    "real_209_demo_data_prepared": false,
+    "real_dagger_training_data_prepared": false,
+    "production_training_started": false,
+    "remote_checkout_changed": false,
+    "full_model_gpu_capacity_verified": false
+  },
+  "cli_validation": {
+    "dry_run": true,
+    "compute_normalization": true,
+    "preflight_check": true,
+    "real_tokenizer": true,
+    "production_training_started": false
+  }
+}

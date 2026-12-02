@@ -30,6 +30,9 @@ CHECK_PATHS=(
   scripts/create_delta_paper_experiments.py scripts/training_ui_datasets.py scripts/training_ui_groups.py
   src/openpi/models/pi0_delta_paper.py src/openpi/shared/delta_paper.py
   src/openpi/training/current_rgb.py src/openpi/training/frame_cache.py
+  src/openpi/training/dagger_bc.py src/openpi/models/pi0.py
+  scripts/prepare_sharpa_bc.py tests/test_sharpa_dagger_bc.py
+  training_configs/experiments/tomato_sharpa/subtasks/sharpa_dagger_bc.py
   src/openpi/training/delta_paper.py src/openpi/training/delta_paper_stats.py
   src/openpi/training/delta_paper_ui.py src/openpi/training/delta_paper_experiment.py
   src/openpi/training/delta_paper_prefix.py

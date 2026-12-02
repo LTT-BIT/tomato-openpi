@@ -573,3 +573,38 @@ JAX_PLATFORMS=cpu CUDA_VISIBLE_DEVICES='' bash scripts/python.sh -m scripts.toma
 本分支已接入按组长期概率及每批固定配比混训，支持两池或多轮多池。UI“采样策略”可选 `stratified_batch_shuffle`（每批配额、组内无放回循环）或 `stratified_batch_replacement`（每批配额、组内有放回）；组的采样权重与 Loss 权重独立，Loss 默认1。数据及分组填写方式见[Sharpa混训说明](../../../../多人开发README.md#sharpa-示范与-dagger-混合训练)。
 
 新示范＋DAgger数据组合属于独立实验，不能更换冻结204条实验的数据或接续其采样计划。先核对各来源的真实阶段Prompt、state/action具名协议、动作语义及三／四路视觉，再生成联合统计、检查分组和新实验身份。后续示范池采用用户清洗后的209条normal录制，来源根目录仍为 `/mnt/data/train_platform/datasets/tomato_sharpa/normal/full-block-more/subtask-roi`，新增5条位于 `B/1120_1269_1273_normal`。209是录制数量，训练前仍须核对全部所需阶段标注已审核保存并发布；不直接复用204条统计或缓存清单。DAgger仍在采集处理中，当前完成软件接入，实际混合数据清单及比例待具体实验填写，尚未启动正式混训。
+
+## 209条示范＋DAgger BC：掩码训练入口
+
+`subtasks.sharpa_dagger_bc` 为普通 π0.5 新建独立混训实验。它读取 `dagger-convert-ui` 的 BC 成品，不能使用历史回放目录、RECAP、numeric-only 或未封存成品。示范默认要求209条；发布前核对 normal 原始目录中的所有粗阶段已审核保存。示范侧可直接读取 `annotations/subtasks/coarse/episode_*.json` 或旧 `annotations/episode_*.json` 的阶段英文文本，不要求先复制成旧204条训练包。DAgger阶段采用执行控制上下文生成的真实记录，与成品 task_index 核对；其 `reviewed=false` 保留，不冒充人工复核。
+
+数据存储的116D示范state和canonical58 DAgger state按具名协议统一到左臂7、左手22、右臂7、右手22。动作来自真实下发的绝对目标；训练只对双臂做相对当前state的Delta，双手保持Absolute。三路／四路由清单固定，ROI是第四路图像。普通读取器发现DAgger掩码会拒绝读取，防止静默丢失监督约束。
+
+逐起点构建50步窗口，使用 `dagger.action_mask`、`dagger.action_weight` 和每个部位的 `dagger.max_horizon`；再次限制清洗删除、接管编号、粗阶段及源时钟断档边界。全无效起点不采样，尾部补零且不监督。部分接管只训练有效部位，保持、恢复和被排除片段不会作为专家标签；无效标签在归一化后再次置零，也不进入模型的带噪动作输入。每样本loss为有效位置的加权误差之和除以有效位置数量，保留如0.3的置信度作用；再应用独立的分组Loss权重。默认分组Loss均为1。
+
+联合归一化从原始向量重新计算：state覆盖所有有效起点，action按实际Delta窗口的有效维度分别计算mean/std及分位数，记录逐维计数；采样比例和正数Loss权重不改变统计。不能复用旧204条、单独DAgger绝对动作统计或定位器使用的state统计。文件、掩码、阶段、顺序和代码绑定清单、统计及采样审计；checkpoint保留 `bc_norm_metadata.json`，完整optimizer/step和采样位置继续按原机制恢复。
+
+在26/27/28/29中选定的训练服务器准备好真实成品后，使用**实际LeRobot根目录**（可重复传入多个 `--demo`、`--bc`），例如：
+
+```bash
+# 仅示例路径，替换为已审核的示范子包与正式BC批次；此命令只冻结和生成个人配置。
+bash scripts/python.sh -m scripts.prepare_sharpa_bc \
+  --demo /path/to/reviewed_demo_package \
+  --bc /path/to/BC/four-view/A/batch \
+  --output /path/to/manifests/sharpa_demo209_bc_r1.json \
+  --owner mengxiang --experiment sharpa_demo209_bc_r1 \
+  --video-views 4 --expected-demo-episodes 209 \
+  --demo-weight 7 --bc-weight 3 --batch-size 256 --steps 20000
+```
+
+工具核对输入、全文件哈希、BC成品完整清单及示范数量，生成不可覆盖的混训manifest和Git忽略的个人Python配置。训练服务器更新代码并重启UI后，在“本地个人配置”中刷新并选择该配置；数据与动作协议由清单固定，比例、batch和学习率可在新实验中调整。默认7:3只是可修改的初始值，不表示已确定研究最优比例。正式来源尚未准备好时不创建伪就绪清单。
+
+```bash
+MODULE=training_configs.experiments.tomato_sharpa.template.mengxiang.sharpa_demo209_bc_r1
+bash scripts/python.sh -m scripts.run_training "$MODULE" --dry-run
+bash scripts/python.sh -m scripts.compute_experiment_norm "$MODULE"
+bash scripts/python.sh -m scripts.run_training "$MODULE" --check
+# 在所选服务器GPU空闲、容量短测通过后，由用户显式启动；本轮没有开训。
+```
+
+本版明确使用普通π0.5、RTC=0；不将RECAP结果字段当作BC标签，不接入advantage。T3／相关噪声和训练期RTC对部分监督窗口需要独立适配验证，当前入口拒绝这些组合。代码与CPU测试通过不等于209条真实混训包验收、完整模型多卡容量／吞吐或实机采摘评估通过。

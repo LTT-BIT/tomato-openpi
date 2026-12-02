@@ -206,7 +206,8 @@ class Pi0(_model.BaseModel):
         *,
         train: bool = False,
         augmentation_rng: at.KeyArrayLike | None = None,
-    ) -> at.Float[at.Array, "*b ah"]:
+        action_weights: at.Float[at.Array, "*b ah ad"] | None = None,
+    ) -> at.Float[at.Array, "*b ah"] | at.Float[at.Array, "*b"]:
         if self.rtc_max_delay:
             preprocess_rng, noise_rng, time_rng, delay_rng = jax.random.split(rng, 4)
         else:
@@ -218,6 +219,9 @@ class Pi0(_model.BaseModel):
             preprocess_rng, observation, train=train, image_keys=getattr(self, "image_keys", _model.IMAGE_KEYS)
         )
 
+        if action_weights is not None:
+            # Invalid labels must not enter the noisy action input or influence valid targets.
+            actions = jnp.where(action_weights > 0, actions, 0.0)
         batch_shape = actions.shape[:-2]
         noise = self.noise(noise_rng, actions.shape)
         time = jax.random.beta(time_rng, 1.5, 1, batch_shape) * 0.999 + 0.001
@@ -244,7 +248,16 @@ class Pi0(_model.BaseModel):
         )
         v_t = self.action_out_proj(suffix_out[:, -self.action_horizon :])
 
-        loss = jnp.mean(jnp.square(v_t - u_t), axis=-1)
+        squared_error = jnp.square(v_t - u_t)
+        if action_weights is not None:
+            weights = action_weights
+            if self.rtc_max_delay:
+                weights = jnp.where(action_prefix_mask[..., None], 0.0, weights)
+            # Normalize by active dimensions, retaining per-action confidence (e.g. 0.3).
+            numerator = jnp.sum(jnp.where(weights > 0, squared_error * weights, 0.0), axis=(-2, -1))
+            denominator = jnp.sum(weights > 0, axis=(-2, -1))
+            return numerator / jnp.maximum(denominator, 1)
+        loss = jnp.mean(squared_error, axis=-1)
         if self.rtc_max_delay:
             # train_step takes a mean over this array. Normalize by the actual
             # number of supervised tokens, so larger delays do not dilute loss.
