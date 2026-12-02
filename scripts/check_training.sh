@@ -19,7 +19,7 @@ CHECK_PATHS=(
   training_configs tests
   scripts/train_flash.py scripts/verify_flash_backend.py
   src/openpi/models/pi0_flash_delta_t3.py src/openpi/shared/flash_delta_t3.py src/openpi/training/flash_delta_t3_data.py src/openpi/training/flash_delta_t3_ui.py
-  src/openpi/models/pi0_flash.py src/openpi/shared/flash_polynomial.py
+  src/openpi/models/pi0_flash.py src/openpi/models/pi0_rtc_test.py src/openpi/shared/flash_polynomial.py
   src/openpi/training/flash_native.py src/openpi/training/flash_loader.py src/openpi/training/flash_checkpoint.py
   scripts/training_environment.py src/openpi/training/flash_inputs.py
   scripts/training_ui.py scripts/training_ui_config.py
@@ -58,6 +58,6 @@ bash scripts/python.sh -m pytest tests \
   src/openpi/training/sampling_test.py src/openpi/training/reproducibility_test.py \
   src/openpi/training/weight_loaders_test.py src/openpi/training/data_loader_test.py \
   src/openpi/policies/fr3_wuji_policy_test.py src/openpi/transforms_test.py \
-  src/openpi/shared/normalize_test.py scripts/train_reproducibility_test.py \
+  src/openpi/shared/normalize_test.py src/openpi/models/pi0_rtc_test.py scripts/train_reproducibility_test.py \
   -q -m 'not manual' --junitxml=.cache/ci/junit.xml
 uv build --wheel --out-dir .cache/ci/wheels

@@ -383,3 +383,7 @@ normal 数据快捷按钮会识别并直接应用真实 LeRobot 成员目录；�
 2026-12-02 从指定 13 个目录各取一条完整 episode，共 27139 帧；104 份原始输入文件通过 SHA256 核对。单一 / 阶段 Prompt × 三路 / 四路共四种组合的直接读取、worker 缓存、多进程取批与恢复位置均逐项一致；真实阶段四路样本通过 CPU 缩小模型更新、保存 / 恢复和 50×58 动作输出检查。具体来源、统计摘要与测试边界见 [抽样验证记录](training_configs/experiments/tomato_sharpa/flash/validation/inputs_20261202.json)。没有启动正式训练，没有加载 main 训练权重，也未进行完整模型 GPU 或实机验收。
 
 2026-12-02 独立选项复核：在前述 13 条完整真实样本上完成全部 8 种动作表示 / T3 组合的统计与物理动作往返检查，最大往返误差约 1.2e-7 rad。Absolute / Delta 分别开启两项 T3、四路与阶段 Prompt 的真实样本通过 CPU 缩小模型更新及保存恢复；浏览器逐项核对 8 种最终配置，包含 Absolute + 两项 T3。结果见 [独立选项验证记录](training_configs/experiments/tomato_sharpa/flash/validation/independent_options_20261202.json)。该检查不等于完整模型 GPU 或正式训练完成。
+
+Train RTC 支持边界：普通 π0.5 全参训练可设置 `rtc_max_delay=10`，表示训练时均匀采样 0–10 步干净动作前缀（含端点），30 Hz 下最大约 333 ms；不是每次固定 10 步。已用 horizon=50 / delay=10 的 CPU 缩小模型覆盖前后向、RTC 开关前后参数形状一致性及前 10 步精确锁定，并纳入统一检查。当前 FLASH（含所有动作表示与 T3 组合）及同数据对照入口仍限制 RTC=0；FLASH 系数空间的训练期 RTC 尚未实现，不能直接启用普通动作时间步的前缀掩码。
+
+本轮明确采用 FLASH 训练期 RTC=0；后续如需实时动作接续，在部署端单独适配部署 RTC，本轮不修改部署代码，也不表示部署 RTC 已实现或验证。

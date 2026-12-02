@@ -22,6 +22,7 @@ class FlowProbe:
     """Replace only the network; run the actual Pi0 loss and sampler."""
 
     def __init__(self, max_delay=3, prediction=None):
+        self.image_keys = _model.IMAGE_KEYS
         self.rtc_max_delay = max_delay
         self.action_horizon = 4
         self.action_dim = 2
@@ -159,10 +160,12 @@ def test_tokenwise_adarms_uses_the_same_weights_and_broadcast_semantics():
     np.testing.assert_allclose(repeated_gate, jnp.broadcast_to(gate, repeated_gate.shape), rtol=1e-6)
     varied, _ = norm.apply(params, x, jnp.repeat(cond[:, None], 3, axis=1).at[:, 0].set(0))
     assert not np.allclose(varied[:, 0], shared[:, 0])
-    np.testing.assert_array_equal(varied[:, 1:], shared[:, 1:])
+    # Compare the same tokenwise contraction; shared conditioning can round differently.
+    np.testing.assert_array_equal(varied[:, 1:], repeated[:, 1:])
 
 
-def test_real_pi05_rtc_forward_backward_and_checkpoint_shapes(monkeypatch):
+@pytest.mark.parametrize(("horizon", "max_delay"), [(4, 3), (50, 10)])
+def test_real_pi05_rtc_forward_backward_and_checkpoint_shapes(monkeypatch, horizon, max_delay):
     # Real Gemma, SigLIP, adaRMS and JIT on small widths; no pretrained assets.
     original_siglip = siglip.Module
     monkeypatch.setattr(siglip, "Module", lambda **kwargs: original_siglip(**{**kwargs, "variant": "mu/224"}))
@@ -171,13 +174,13 @@ def test_real_pi05_rtc_forward_backward_and_checkpoint_shapes(monkeypatch):
         pi05=True,
         dtype="float32",
         action_dim=2,
-        action_horizon=4,
+        action_horizon=horizon,
         max_token_len=2,
         paligemma_variant="dummy",
         action_expert_variant="dummy",
     )
     baseline = config.create(jax.random.key(0))
-    rtc_config = replace(config, rtc_max_delay=3)
+    rtc_config = replace(config, rtc_max_delay=max_delay)
     rtc = rtc_config.load(nnx.state(baseline).to_pure_dict())
     original_shapes = jax.tree.map(lambda p: p.shape, nnx.state(baseline).to_pure_dict())
     rtc_shapes = jax.tree.map(lambda p: p.shape, nnx.state(rtc).to_pure_dict())
@@ -187,8 +190,8 @@ def test_real_pi05_rtc_forward_backward_and_checkpoint_shapes(monkeypatch):
     legacy_sample = nnx_utils.module_jit(baseline.sample_actions)(jax.random.key(2), obs, num_steps=2)
     rtc_sample = nnx_utils.module_jit(rtc.sample_actions, static_argnames=("prefix_length",))
     np.testing.assert_array_equal(rtc_sample(jax.random.key(2), obs, num_steps=2), legacy_sample)
-    locked = rtc_sample(jax.random.key(2), obs, num_steps=2, prefix_actions=act, prefix_length=3)
-    np.testing.assert_array_equal(locked[:, :3], act[:, :3])
+    locked = rtc_sample(jax.random.key(2), obs, num_steps=2, prefix_actions=act, prefix_length=max_delay)
+    np.testing.assert_array_equal(locked[:, :max_delay], act[:, :max_delay])
     assert np.isfinite(locked).all()
 
     @nnx.jit
