@@ -462,20 +462,9 @@ def worker(job_id):
             [*python, "scripts.run_training", state["module"], *overrides, "--check"],
             cpu_env,
         )
-        env = {
-            **os.environ,
-            "CUDA_VISIBLE_DEVICES": ",".join(state["gpus"]),
-            "PYTHONUNBUFFERED": "1",
-            # Keep the formal UI launch aligned with the documented GPU tests.
-            # Disable upfront reservation and cap the XLA pool to leave headroom
-            # for compilation and transient allocations.
-            "XLA_PYTHON_CLIENT_PREALLOCATE": "false",
-            "XLA_PYTHON_CLIENT_MEM_FRACTION": "0.90",
-        }
-        env.pop("JAX_PLATFORMS", None)
-        env.pop("JAX_PLATFORM_NAME", None)
-        # Fail if CUDA cannot initialize rather than accidentally training on CPU.
-        env["JAX_PLATFORMS"] = "cuda"
+        from scripts.training_environment import cuda_environment
+
+        env = cuda_environment(state["gpus"])
         is_flash = config.policy_metadata.get("algorithm") in ("flash", "flash_reference")
         if is_flash:
             from openpi.training.flash_loader import INPUT_PIPELINE

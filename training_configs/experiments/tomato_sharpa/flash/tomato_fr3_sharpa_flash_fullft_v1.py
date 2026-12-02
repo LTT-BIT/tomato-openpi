@@ -6,6 +6,7 @@ from dataclasses import replace
 from openpi.models.pi0_config import Pi0Config
 from openpi.models.pi0_flash import Pi0FlashConfig
 from openpi.training.config import LeRobotDatasetSpec
+from openpi.training.flash_inputs import FlashInputView
 from openpi.training.flash_native import bind_stats
 from training_configs.embodiments.fr3_sharpa_multimodal import FR3_SHARPA_MULTIMODAL
 from training_configs.experiments.tomato_sharpa.baseline.dataset import build_dataset
@@ -42,6 +43,10 @@ def build_config():
     data = replace(
         config.data,
         video_backend="pyav",
+        base_config=FlashInputView(
+            **{f.name: getattr(config.data.base_config, f.name) for f in fields(config.data.base_config)},
+            global_prompt=dataset.prompt_example,
+        ),
         lerobot_datasets=tuple(
             LeRobotDatasetSpec(root=ROOT + "/" + part, repo_id=f"fr3_sharpa/normal480_flash_part{i:03d}")
             for i, part in enumerate(MEMBERS)
@@ -65,6 +70,8 @@ def build_config():
                 **config.policy_metadata,
                 "algorithm": "flash",
                 "data_policy": "all_sources",
+                "prompt_mode": "stage",
+                "prompt_source": "annotations/subtasks/coarse or meta/tasks.jsonl",
                 "dataset_roots": [ROOT + "/" + part for part in MEMBERS],
                 "K": 6,
                 "stride": 1,

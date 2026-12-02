@@ -72,6 +72,7 @@ def prepared(tmp_path):
         "total_episodes": 6,
         "total_frames": 480,
         "features": {
+            **{f"observation.images.cam{i}": {"shape": [32, 32, 3], "dtype": "video"} for i in range(3)},
             "action": {"shape": [58], "names": [x + ".command" for x in ORDER]},
             "observation.state": {
                 "shape": [116],
@@ -129,7 +130,7 @@ def test_causal_data_split_sampler_and_fingerprints(prepared):
     assert target.shape == (54, 58)
     np.testing.assert_array_equal(history[-1], current)
     ident, start = window["id"], window["start"]
-    actions, states, _ = d.numeric[ident]
+    actions, states, _, _ = d.numeric[ident]
     original = history.copy()
     actions[start + 1 :] += 100
     states[start + 1 :] -= 100

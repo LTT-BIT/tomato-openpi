@@ -149,7 +149,9 @@ class Pi0Flash(Pi0):
 
     def loss_components(self, rng, observation, *, history, target_ext, train=False):
         augmentation_rng, flow_rng = jax.random.split(rng)
-        observation = _model.preprocess_observation(augmentation_rng, observation, train=train)
+        observation = _model.preprocess_observation(
+            augmentation_rng, observation, train=train, image_keys=self.image_keys
+        )
         prefix_mask, cache = self.encode_condition(observation)
         return self.loss_from_cache(flow_rng, prefix_mask, cache, history=history, target_ext=target_ext, train=train)
 
@@ -161,7 +163,9 @@ class Pi0Flash(Pi0):
         if history is None or target_ext is None:
             raise ValueError("FLASH requires explicit causal measured history and separate target_ext")
         if augmentation_rng is not None:
-            observation = _model.preprocess_observation(augmentation_rng, observation, train=train)
+            observation = _model.preprocess_observation(
+                augmentation_rng, observation, train=train, image_keys=self.image_keys
+            )
             mask, cache = self.encode_condition(observation)
             return self.loss_from_cache(rng, mask, cache, history=history, target_ext=target_ext, train=train)["loss"]
         return self.loss_components(rng, observation, history=history, target_ext=target_ext, train=train)["loss"]
@@ -180,6 +184,6 @@ class Pi0Flash(Pi0):
 
     def sample_actions(self, rng, observation, *, history, num_steps=1):
         del rng  # official inference is deterministic given measured history and observations
-        observation = _model.preprocess_observation(None, observation, train=False)
+        observation = _model.preprocess_observation(None, observation, train=False, image_keys=self.image_keys)
         mask, cache = self.encode_condition(observation)
         return self.sample_from_cache(mask, cache, history=history, num_steps=num_steps)

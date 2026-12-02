@@ -15,7 +15,6 @@ import numpy as np
 import torch
 
 from openpi.models.tokenizer import PaligemmaTokenizer
-from openpi.training.flash_native import CAMERAS
 from openpi.training.flash_native import NativeDataset
 
 INPUT_PIPELINE = "multiprocess"
@@ -83,7 +82,7 @@ class WorkerDataset:
             + record["info"]["video_path"].format(
                 episode_chunk=record["episode"] // record["info"]["chunks_size"],
                 episode_index=record["episode"],
-                video_key=CAMERAS[role],
+                video_key=self.dataset.cameras[role],
             )
         )
         if path not in self.decoders:

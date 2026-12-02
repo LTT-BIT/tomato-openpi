@@ -320,7 +320,7 @@ FLASH 已新增显式 **FullFT** 模式：`Pi0FlashConfig(freeze_vlm=False)` 训
 
 28 服务器沿用 `/home/mengxiang/workspace/code/tomato-openpi-sharpa`，在本分支运行 `bash scripts/python.sh -m scripts.training_ui --port 8765`。UI 显示实际分支和版本，提供独立的 FLASH 全参及使用同一数据的 π₀.₅ 对照，不合并 Delta/T3 代码。
 
-UI 的 GPU 训练子进程显式设置 `XLA_PYTHON_CLIENT_PREALLOCATE=false`、`XLA_PYTHON_CLIENT_MEM_FRACTION=0.90`，并将生效值写入任务状态和控制台日志；容量验收与正式入口均启用 state buffer donation。此前 Batch512 单步验收不能替代修正后正式入口的容量复验：2026-11-04 首次正式启动在首步 OOM，未生成有效训练步或模型 Checkpoint。环境配置补齐不代表 OOM 已解决，重新长训前需受控复验。
+UI 与命令行共用 `training_configs.common.CUDA_MEMORY_SETTINGS`；GPU 训练子进程显式设置 `XLA_PYTHON_CLIENT_PREALLOCATE=true`、`XLA_PYTHON_CLIENT_MEM_FRACTION=0.90`，并将生效值写入任务状态和控制台日志；容量验收与正式入口均启用 state buffer donation。此前 Batch512 单步验收不能替代修正后正式入口的容量复验：2026-11-04 首次正式启动在首步 OOM，未生成有效训练步或模型 Checkpoint。环境配置补齐不代表 OOM 已解决，重新长训前需受控复验。
 
 - FLASH：`training_configs.experiments.tomato_sharpa.flash.tomato_fr3_sharpa_flash_fullft_v1`；对照：同目录 `tomato_fr3_sharpa_reference_fullft_v1`。VLM 与 Action Expert 均训练，从 `pi05_base`、新 AdamW、Step 0 开始。
 - 数据为 `normal/no-block-one` 七个实际 LeRobot 根目录，共 480 集、451270 帧；按最新要求全部 480 个原始录制源参与训练，窗口等权 epoch_shuffle，不设置 A/B 权重，不留独立验证源。归一化使用全部训练来源；统计、Manifest、64 个固定训练内监测窗口及各自 SHA256 保存在 `assets/normal480_flash_absolute_k6_s1_all_sources_v2`。旧 384/96 划分资产保留，不覆盖。首次准备：`bash scripts/python.sh -m scripts.compute_experiment_norm training_configs.experiments.tomato_sharpa.flash.tomato_fr3_sharpa_flash_fullft_v1`；已存在时只核验，不覆盖。
@@ -379,3 +379,16 @@ CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 bash scripts/python.sh -m scripts.run_train
 UI 可选择原 FLASH 或命名 F1–F4 实验，在「03 训练参数 → FLASH 论文功能」自由勾选「逐时间步归一化」和「相关高斯噪声」：单选分别为 F2 / F3，两项同时为 F4。两项关闭时，来源 F0 恢复原 Absolute，来源 F1–F4 恢复仅 Delta（F1）。恢复来源参数会还原原选择。切换算法自动生成独立统计名称及新实验名，保存/重载保留实际模型类型和功能；不同算法拒绝复用同一 asset_id。普通 π0.5、同数据对照和自定义 β 不开放这两个控件。来源动作仍必须为 Absolute，不要在原数据适配器再减一次 state。物理推理必须提供未经归一化的8帧实测 history（最后一帧为当前 state），不得传入已归一化 state。RTC>0 显式拒绝。源码格式/注释变化不再单独阻断 FLASH resume；模型、算法资产、数据、随机种子、batch、优化器和调度合同仍必须一致。
 
 当前为软件适配及合成数据验证；尚未完成真实数据 FullFT、多卡 batch512 容量/吞吐、F0–F4 延迟对照及实机验证，不宣称获得质量或加速收益。
+
+
+### FLASH 的 Prompt 与三路 / 四路输入
+
+在训练页「03 训练参数」选择「单一整体 Prompt」或「多个阶段 Prompt」，以及三路 RGB 或增加 interaction 局部图的四路 RGB。适用于 F0–F4 和同数据 π0.5 对照；单一模式使用填写的完整英文指令，切换到阶段模式后保留该文本。阶段模式按当前帧从每个源目录的 `annotations/subtasks/coarse/episode_*.json`（旧目录为 `annotations/episode_*.json`）读取指令，缺少该 episode 的标注时读取其 `task_index` 对应的 `meta/tasks.jsonl`。标注在初始化时解析并校验连续覆盖，不在每步重复读盘；不是按未来目标帧选择 Prompt。
+
+三路为 cam0 主视角、cam2 左腕、cam1 右腕，四路增加 `observation.images.interaction`。FLASH 供数、进程缓存、模型输入规格、训练增强和推理均使用显式的 `image_keys`，局部图仅做颜色增强。存在 `observation.interaction_available` 时使用该可用性遮罩，否则按完整逐帧视频可用处理，不把定位质量 `interaction_valid` 误当作图像缺失。离线局部图可能使用未来标注，其结果仍为离线测试，不证明在线 ROI 或实机效果。
+
+可以直接选择一个或多个普通 Sharpa 数据目录，无须额外命令行参数。GUI 切换输入会生成新的实验名和统计目录；`FlashInputView` 将 Prompt 模式与整体指令写入配置，FLASH manifest v2 将视图、Prompt、阶段标注内容摘要一起绑定到统计和恢复校验。使用旧版未记录这些输入的统计时须建立独立资产，不覆盖历史统计或跨输入恢复。54 点时域归一化、406×406 系数相关噪声和固定 RTC=0 保持不变，不复用 main 的训练权重或 T3 统计。
+
+显存默认与 main 一致：`PREALLOCATE=true`、`MEM_FRACTION=0.90`，GUI 训练明确选择 CUDA，数据检查与加载 worker 使用 CPU。普通命令行初始化保留用户显式设置的显存环境值；GUI 启动使用统一固定值。预分配改变不代表四路大 batch 已完成显存容量或吞吐验收。
+
+2026-12-02 从指定 13 个目录各取一条完整 episode，共 27139 帧；104 份原始输入文件通过 SHA256 核对。单一 / 阶段 Prompt × 三路 / 四路共四种组合的直接读取、worker 缓存、多进程取批与恢复位置均逐项一致；真实阶段四路样本通过 CPU 缩小模型更新、保存 / 恢复和 50×58 动作输出检查。具体来源、统计摘要与测试边界见 [抽样验证记录](training_configs/experiments/tomato_sharpa/flash/validation/inputs_20261202.json)。没有启动正式训练，没有加载 main 训练权重，也未进行完整模型 GPU 或实机验收。

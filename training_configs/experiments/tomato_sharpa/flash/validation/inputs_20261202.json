@@ -1,0 +1,453 @@
+{
+  "date": "2026-12-02",
+  "source_host": "tairan26",
+  "sampling": "One shortest complete episode per user-listed source; original parquet, annotations and four videos copied byte-for-byte and verified SHA256; only episodes.jsonl filtered to sampled member",
+  "sampled_episodes": 13,
+  "frames": 27139,
+  "files_verified": 104,
+  "samples": [
+    {
+      "source": "/mnt/data/train_platform/datasets/tomato_sharpa/normal/full-block-more/subtask-roi/A/1112_820_1014_normal",
+      "episode": 15,
+      "rows": 1798,
+      "source_recording_id": "c437a6ec81e04030bc29d6743c579417",
+      "files_sha256": {
+        "A/1112_820_1014_normal/meta/info.json": "c5cccd88dc63830cdf13c998b4cdcc08c90423271fcec8f21e9ea1cbf2e8ebad",
+        "A/1112_820_1014_normal/meta/tasks.jsonl": "215abb61c0958b797f694ac2f029d5cccbde8b87b553837548165cf7a130361c",
+        "A/1112_820_1014_normal/annotations/subtasks/coarse/episode_000015.json": "630686a4a50d74fcb9043f317276f25a93589ff14a995c8af4e3944abe851ccb",
+        "A/1112_820_1014_normal/data/chunk-000/episode_000015.parquet": "8db273df0938321930b6c37d127c93ce5382bd022d3711ea111df0659c6bc227",
+        "A/1112_820_1014_normal/videos/chunk-000/observation.images.cam0/episode_000015.mp4": "f4dfd72478d229533138b336d6bbb862fe334ba61adb0fbad8e7818346014a35",
+        "A/1112_820_1014_normal/videos/chunk-000/observation.images.cam1/episode_000015.mp4": "beddfdd180e2871d5be6cf2a3e453e132aa09b1f24eb408a5c15bfa5e66874d5",
+        "A/1112_820_1014_normal/videos/chunk-000/observation.images.cam2/episode_000015.mp4": "04b13286c7af63e1adc95d49633dbad992d1a651c221cd730ce36c6943fbcab7",
+        "A/1112_820_1014_normal/videos/chunk-000/observation.images.interaction/episode_000015.mp4": "59eea475a2df032299b0b86ae7ae130ea94aabaf5278d60190a352f2e4085cc7"
+      }
+    },
+    {
+      "source": "/mnt/data/train_platform/datasets/tomato_sharpa/normal/full-block-more/subtask-roi/A/1113_1017_1049_normal",
+      "episode": 6,
+      "rows": 1778,
+      "source_recording_id": "3302429a50ca4a42a7c793429c372cba",
+      "files_sha256": {
+        "A/1113_1017_1049_normal/meta/info.json": "39bcc485097633d1649f5ac98573765b8d22f2d95d024459c9a46fc055e42970",
+        "A/1113_1017_1049_normal/meta/tasks.jsonl": "215abb61c0958b797f694ac2f029d5cccbde8b87b553837548165cf7a130361c",
+        "A/1113_1017_1049_normal/annotations/subtasks/coarse/episode_000006.json": "7b55c1818cf3a2c99ac87d82c7b0ac004de0112857483021af12c6b66c9e32b9",
+        "A/1113_1017_1049_normal/data/chunk-000/episode_000006.parquet": "85f8aeb3015284a65b41e29094ee8624e61f55f8ff5f41864a56f4d1c4d86641",
+        "A/1113_1017_1049_normal/videos/chunk-000/observation.images.cam0/episode_000006.mp4": "457aa206ec3a338271ccd70d10fcf662a10be605c29a261f9aa26c166da7b53a",
+        "A/1113_1017_1049_normal/videos/chunk-000/observation.images.cam1/episode_000006.mp4": "e937e0d23fe73b1e915c416a11295bdb45c2a41f6015ae30d189fdaaf71a937f",
+        "A/1113_1017_1049_normal/videos/chunk-000/observation.images.cam2/episode_000006.mp4": "b8dcaa272354ba019ccb7c65e3518e88fc4b3524702be7a7bce5f6c20b4553ea",
+        "A/1113_1017_1049_normal/videos/chunk-000/observation.images.interaction/episode_000006.mp4": "fe3e77cd37696e9b76f5f11939dfba02ba8752ccb7722f5bec4687f9b4dbe583"
+      }
+    },
+    {
+      "source": "/mnt/data/train_platform/datasets/tomato_sharpa/normal/full-block-more/subtask-roi/A/1114_1056_1082_normal",
+      "episode": 13,
+      "rows": 2222,
+      "source_recording_id": "2afd5994019f4303a207fa652bc368ad",
+      "files_sha256": {
+        "A/1114_1056_1082_normal/meta/info.json": "1d59e80d02e3b3ad3aeac9cf5db3278853ce34e29a34dd40c3eff71fd75388df",
+        "A/1114_1056_1082_normal/meta/tasks.jsonl": "215abb61c0958b797f694ac2f029d5cccbde8b87b553837548165cf7a130361c",
+        "A/1114_1056_1082_normal/annotations/subtasks/coarse/episode_000013.json": "d80b94b0f29b68a301af603a67bf99c90653a23b281cea43ab44fe0c9296a48e",
+        "A/1114_1056_1082_normal/data/chunk-000/episode_000013.parquet": "e350a3024e84de6e37f9ade06dd9955f831462c05b2355a07289663fb0af6d5c",
+        "A/1114_1056_1082_normal/videos/chunk-000/observation.images.cam0/episode_000013.mp4": "4dc1af0b804691295126d6e092d58bb39362acb054b798691bd22efe7b60bb60",
+        "A/1114_1056_1082_normal/videos/chunk-000/observation.images.cam1/episode_000013.mp4": "4aed93526945f0d1ba29cbd7321b1bd7080c6201cedba64a6c1ec2f7a36a1d4e",
+        "A/1114_1056_1082_normal/videos/chunk-000/observation.images.cam2/episode_000013.mp4": "10a7778eecefc2dad0e4f4aead803561657ff67dcb363096d3d5be6a3d0d9f2f",
+        "A/1114_1056_1082_normal/videos/chunk-000/observation.images.interaction/episode_000013.mp4": "46d51d7157b13bec086f3a5179bf21467f0e8713475d889e9f61bab203648e04"
+      }
+    },
+    {
+      "source": "/mnt/data/train_platform/datasets/tomato_sharpa/normal/full-block-more/subtask-roi/A/1117_1083_1170_normal",
+      "episode": 9,
+      "rows": 1689,
+      "source_recording_id": "1dca84306c464e839f1eb396d08e0f3f",
+      "files_sha256": {
+        "A/1117_1083_1170_normal/meta/info.json": "06bf10c6799fd7acf6aeb2b214e7c9b3e9d1a5288fa625bced9e321ec75f7e72",
+        "A/1117_1083_1170_normal/meta/tasks.jsonl": "215abb61c0958b797f694ac2f029d5cccbde8b87b553837548165cf7a130361c",
+        "A/1117_1083_1170_normal/annotations/subtasks/coarse/episode_000009.json": "228b0dcc1728891ea0e70aa5efae249cb4abc527cb82b6fedaf72320d19bdf2e",
+        "A/1117_1083_1170_normal/data/chunk-000/episode_000009.parquet": "bb2b8c5c9d91078a3fe0dd2a09c23c0d5e048b6a75606d64e21a531f24a2b029",
+        "A/1117_1083_1170_normal/videos/chunk-000/observation.images.cam0/episode_000009.mp4": "d91b65e8a38bf085ceb305b3d787bb01ddf2814cc7b299ad9623f170627094b3",
+        "A/1117_1083_1170_normal/videos/chunk-000/observation.images.cam1/episode_000009.mp4": "c733b8d0224015e2557230ce6ce2371a5da1f31323e3cf82051953ec8b04ea46",
+        "A/1117_1083_1170_normal/videos/chunk-000/observation.images.cam2/episode_000009.mp4": "2ac3fdd96e6f0cbbdd3cc15fe0d788ca53ccb7503fdf7e58de7c27efed45a522",
+        "A/1117_1083_1170_normal/videos/chunk-000/observation.images.interaction/episode_000009.mp4": "9ba6c0f68a2cea957185841d24b77def88094a7323ac69dcc2ebeec35a4b2157"
+      }
+    },
+    {
+      "source": "/mnt/data/train_platform/datasets/tomato_sharpa/normal/full-block-more/subtask-roi/A/1117_1171_1183_normal",
+      "episode": 2,
+      "rows": 2349,
+      "source_recording_id": "ad75b2603bad4c558ec56a294676f4b3",
+      "files_sha256": {
+        "A/1117_1171_1183_normal/meta/info.json": "39e8e305e30ec3744d769417bcc2ea75aab832d882d5317126bb3daa5460aab1",
+        "A/1117_1171_1183_normal/meta/tasks.jsonl": "215abb61c0958b797f694ac2f029d5cccbde8b87b553837548165cf7a130361c",
+        "A/1117_1171_1183_normal/annotations/subtasks/coarse/episode_000002.json": "03afb53797a52fc030f7e1b66102b47803bed8120f90a45764310b6ff45ceb17",
+        "A/1117_1171_1183_normal/data/chunk-000/episode_000002.parquet": "ed7236e2d2d6119e4eb662eb23e80dbbd2b2836e50c35af5774ed5dfce11cfca",
+        "A/1117_1171_1183_normal/videos/chunk-000/observation.images.cam0/episode_000002.mp4": "5a02a262c9576c577397f77af33de8d0d88098fd7bd600216f9cd9fa81f4d723",
+        "A/1117_1171_1183_normal/videos/chunk-000/observation.images.cam1/episode_000002.mp4": "2316e16c080b95d8eb00fff965cfa1cfa697956449aa8d734466f3c1ecc38f9f",
+        "A/1117_1171_1183_normal/videos/chunk-000/observation.images.cam2/episode_000002.mp4": "0b44766ceead3974cbb961fffd11a343357e029dd04f8553c796c63227157c67",
+        "A/1117_1171_1183_normal/videos/chunk-000/observation.images.interaction/episode_000002.mp4": "87410d71fbf936854fc4ff1693f98dee82a4f532268166cd84ac4f7fe6449ff9"
+      }
+    },
+    {
+      "source": "/mnt/data/train_platform/datasets/tomato_sharpa/normal/full-block-more/subtask-roi/A/1119_1188_1227_normal",
+      "episode": 12,
+      "rows": 1404,
+      "source_recording_id": "c88edca46e6b47abb08f416fe3a9c522",
+      "files_sha256": {
+        "A/1119_1188_1227_normal/meta/info.json": "61ddc33bf35aeae7dd57ee41dfb825614a8bde4525f4a0ec9f2343452a692cec",
+        "A/1119_1188_1227_normal/meta/tasks.jsonl": "215abb61c0958b797f694ac2f029d5cccbde8b87b553837548165cf7a130361c",
+        "A/1119_1188_1227_normal/annotations/subtasks/coarse/episode_000012.json": "afb370c6941aaf357a208ac17c1c9c8936bdf2815dde9fe87258e25ba1394182",
+        "A/1119_1188_1227_normal/data/chunk-000/episode_000012.parquet": "f44bdff275bd663b6ab0d122dc231d398742ad5cdb82285fe28f3b581f4f44d0",
+        "A/1119_1188_1227_normal/videos/chunk-000/observation.images.cam0/episode_000012.mp4": "be28f98ed70edc699d435795e5c64d6332dfa0bd3e9c54744fe33fddfdbca028",
+        "A/1119_1188_1227_normal/videos/chunk-000/observation.images.cam1/episode_000012.mp4": "0e4f1fa00b693b7c002f6b642a0939874e09f90a25ddfd031f8d1d87b31d6c20",
+        "A/1119_1188_1227_normal/videos/chunk-000/observation.images.cam2/episode_000012.mp4": "445a15d9c5b5d549732ae9ec36876761b59605982a67c2cc4a3a90fa55dfd90b",
+        "A/1119_1188_1227_normal/videos/chunk-000/observation.images.interaction/episode_000012.mp4": "80e7be19750ad890344c37ef329454202d0d754446029f28c65b6eb0cde8815e"
+      }
+    },
+    {
+      "source": "/mnt/data/train_platform/datasets/tomato_sharpa/normal/full-block-more/subtask-roi/B/1112_821_1011_normal",
+      "episode": 18,
+      "rows": 1906,
+      "source_recording_id": "31b624bfd7d44443bf08164b7af006d3",
+      "files_sha256": {
+        "B/1112_821_1011_normal/meta/info.json": "28dda7628d8bef56834d8f77369c2e6ffc3e85cd29ef693215a3423b010244a2",
+        "B/1112_821_1011_normal/meta/tasks.jsonl": "215abb61c0958b797f694ac2f029d5cccbde8b87b553837548165cf7a130361c",
+        "B/1112_821_1011_normal/annotations/subtasks/coarse/episode_000018.json": "8944237217d0e930bc8ab09fcfe78c584bf8d9f1631e20bd38de3caae751fc4d",
+        "B/1112_821_1011_normal/data/chunk-000/episode_000018.parquet": "2e2d46ac1ab0242c26a5a4ffa7edb16a9605b9602a16bd019aa3ed09f2700132",
+        "B/1112_821_1011_normal/videos/chunk-000/observation.images.cam0/episode_000018.mp4": "986f8811e49961c6d02918c74d4f5d0759a3a6d3288a88fe6618f13b71eb1714",
+        "B/1112_821_1011_normal/videos/chunk-000/observation.images.cam1/episode_000018.mp4": "9c5f333383b0b786a9a36ac07048482de000841fc18414ff2a60380993b8311d",
+        "B/1112_821_1011_normal/videos/chunk-000/observation.images.cam2/episode_000018.mp4": "35817ff931bb64af1a3ee2fd4fd8ae9f6188a91d12f3a434451c17dce18397dd",
+        "B/1112_821_1011_normal/videos/chunk-000/observation.images.interaction/episode_000018.mp4": "ac14bd14b8964d8b2ad6b86a58b913aa4760f34c4aadffd23420c06c987653f5"
+      }
+    },
+    {
+      "source": "/mnt/data/train_platform/datasets/tomato_sharpa/normal/full-block-more/subtask-roi/B/1113_1018_1033_normal",
+      "episode": 1,
+      "rows": 1859,
+      "source_recording_id": "5f63aa5195bb40ceb5189fe21e2c89d7",
+      "files_sha256": {
+        "B/1113_1018_1033_normal/meta/info.json": "c86b3637cd940bfbb6a0ad72274bb9ec5d70c16ca7a645683225fe4e9fd1b4c4",
+        "B/1113_1018_1033_normal/meta/tasks.jsonl": "215abb61c0958b797f694ac2f029d5cccbde8b87b553837548165cf7a130361c",
+        "B/1113_1018_1033_normal/annotations/subtasks/coarse/episode_000001.json": "612f200adddc9cea31958fba8f6b8380af1a34cf02e160dcf3d3c539a9b87b82",
+        "B/1113_1018_1033_normal/data/chunk-000/episode_000001.parquet": "15ed7c3ef97c005ba2743f1e824e429087906ce489fad5cf0c178b4b69d938f4",
+        "B/1113_1018_1033_normal/videos/chunk-000/observation.images.cam0/episode_000001.mp4": "4364dc0c6fae0e00aea04c3dd6259ec7baeb3c7160e541d9f0396b97e6041b41",
+        "B/1113_1018_1033_normal/videos/chunk-000/observation.images.cam1/episode_000001.mp4": "48dedaaeba8017396fa39e4daaa2c996dbd9c8d38fa6a5dccae239da62b8631c",
+        "B/1113_1018_1033_normal/videos/chunk-000/observation.images.cam2/episode_000001.mp4": "3dcde6741b766700942599654929041e907a49bbbf8c00c065c24b04fe7d0ec8",
+        "B/1113_1018_1033_normal/videos/chunk-000/observation.images.interaction/episode_000001.mp4": "6f68439e2d58c442e560ce72bee570906185985b6d571e3004ba368f46832e6c"
+      }
+    },
+    {
+      "source": "/mnt/data/train_platform/datasets/tomato_sharpa/normal/full-block-more/subtask-roi/B/1114_1055_1079_normal",
+      "episode": 3,
+      "rows": 2314,
+      "source_recording_id": "52577b70bb5b4876908dadb5f3af4402",
+      "files_sha256": {
+        "B/1114_1055_1079_normal/meta/info.json": "4c239b84f3e2b7379775a03b754f71d54c03b06f308151e4e08b8482bc5eda0c",
+        "B/1114_1055_1079_normal/meta/tasks.jsonl": "215abb61c0958b797f694ac2f029d5cccbde8b87b553837548165cf7a130361c",
+        "B/1114_1055_1079_normal/annotations/subtasks/coarse/episode_000003.json": "9ecc431ea18048d342a837f81998ecbae6d8ae6994b408b547a2da5b26bdfc60",
+        "B/1114_1055_1079_normal/data/chunk-000/episode_000003.parquet": "1e3fc3f6319a95d68c95be7a2970d77f598868a12d69b5ea943de8b72003c6f4",
+        "B/1114_1055_1079_normal/videos/chunk-000/observation.images.cam0/episode_000003.mp4": "32d8557c713964af79ec0154921325563599e0610973397096f1e26f2bf4b3d9",
+        "B/1114_1055_1079_normal/videos/chunk-000/observation.images.cam1/episode_000003.mp4": "609c50ac48d79c8f1b47555ebaf4f807520e4a89d6b15964cf4c3ea371f51b2a",
+        "B/1114_1055_1079_normal/videos/chunk-000/observation.images.cam2/episode_000003.mp4": "6786f72e40ab1bb0bdba365c2845cd00994fc68df08e8c654babf59e37bdc9c6",
+        "B/1114_1055_1079_normal/videos/chunk-000/observation.images.interaction/episode_000003.mp4": "d6212c2d10180402754f20ac4736eec7a1b5ff85d411a96bcc009cd3ea504d6b"
+      }
+    },
+    {
+      "source": "/mnt/data/train_platform/datasets/tomato_sharpa/normal/full-block-more/subtask-roi/B/1117_1093_1162_normal",
+      "episode": 2,
+      "rows": 2146,
+      "source_recording_id": "fecc2ed3e0eb41efad0b263a7a85149f",
+      "files_sha256": {
+        "B/1117_1093_1162_normal/meta/info.json": "5dcb98fb43b61470077400f4f70986320d192829c163861c7d1ca58a52bbaa05",
+        "B/1117_1093_1162_normal/meta/tasks.jsonl": "215abb61c0958b797f694ac2f029d5cccbde8b87b553837548165cf7a130361c",
+        "B/1117_1093_1162_normal/annotations/subtasks/coarse/episode_000002.json": "be05cd68553b5a76b6f0d5f18be67959caf44ca793420c7b11d22473c4bfddb4",
+        "B/1117_1093_1162_normal/data/chunk-000/episode_000002.parquet": "4a1e31b29b7a5c67537a4addc00ab794c964819d5a73213fcb0e56fc3dd77bfa",
+        "B/1117_1093_1162_normal/videos/chunk-000/observation.images.cam0/episode_000002.mp4": "231c632da0743304628b93e0ac2217586eda2d9d568b3c3106d5736d06eceef1",
+        "B/1117_1093_1162_normal/videos/chunk-000/observation.images.cam1/episode_000002.mp4": "5587549231f9841bdd391885972ed3e5d99c9c431c52016a767e3614dc36abcb",
+        "B/1117_1093_1162_normal/videos/chunk-000/observation.images.cam2/episode_000002.mp4": "362cab7afd7b5de03c7a751c85ee72cd5e9a19eb6a4f5dde1b84976c655be896",
+        "B/1117_1093_1162_normal/videos/chunk-000/observation.images.interaction/episode_000002.mp4": "09518367b86729e5d9e55c9032c44473b9adc499661a2fc5efcc247b6de589cd"
+      }
+    },
+    {
+      "source": "/mnt/data/train_platform/datasets/tomato_sharpa/normal/full-block-more/subtask-roi/B/1117_1176_1182_normal",
+      "episode": 1,
+      "rows": 1963,
+      "source_recording_id": "276a7426f4964958922d811e355b3006",
+      "files_sha256": {
+        "B/1117_1176_1182_normal/meta/info.json": "e47cf90b04402ad6754f40eba89f9ab37002b2a530322043ca6c97ca6fe0e177",
+        "B/1117_1176_1182_normal/meta/tasks.jsonl": "215abb61c0958b797f694ac2f029d5cccbde8b87b553837548165cf7a130361c",
+        "B/1117_1176_1182_normal/annotations/subtasks/coarse/episode_000001.json": "a1fdfd210a36d74a71cc098ede168666bb159441a83a34b07962c53ba331096d",
+        "B/1117_1176_1182_normal/data/chunk-000/episode_000001.parquet": "0a5850a5bfba3bf1ef97a8311cf266b5f39c8c7b907753059c027a24c97eb4f8",
+        "B/1117_1176_1182_normal/videos/chunk-000/observation.images.cam0/episode_000001.mp4": "41e589a755a734744f3c7f701943823c4062d48bb68a14183ba83cfd49ff89e2",
+        "B/1117_1176_1182_normal/videos/chunk-000/observation.images.cam1/episode_000001.mp4": "95645469f3193077ca595fbdfd168353bffa9ce0a8f3ec04dfbf84021f9bfaa1",
+        "B/1117_1176_1182_normal/videos/chunk-000/observation.images.cam2/episode_000001.mp4": "5c76ef8bf7c4735fd3383e7e914219277a0eeb1456ca9dd68002d88d835e62f2",
+        "B/1117_1176_1182_normal/videos/chunk-000/observation.images.interaction/episode_000001.mp4": "54b2b0463e0248d395ad1103c5cf36b384b15190dc4b3a024540775aa43fed69"
+      }
+    },
+    {
+      "source": "/mnt/data/train_platform/datasets/tomato_sharpa/normal/full-block-more/subtask-roi/B/1119_1197_1212_normal",
+      "episode": 7,
+      "rows": 1553,
+      "source_recording_id": "3f42a26f296d44f49bc959fd41882534",
+      "files_sha256": {
+        "B/1119_1197_1212_normal/meta/info.json": "0280ad52e11d47fcbf4517db7afa27d2279f4e7d92aba80bcc9de1ce2f8eb8e6",
+        "B/1119_1197_1212_normal/meta/tasks.jsonl": "215abb61c0958b797f694ac2f029d5cccbde8b87b553837548165cf7a130361c",
+        "B/1119_1197_1212_normal/annotations/subtasks/coarse/episode_000007.json": "d1667c774c3c9414aabeea7ae3d0dc4f8ad228aff254f803bfe3026a3ff49d99",
+        "B/1119_1197_1212_normal/data/chunk-000/episode_000007.parquet": "b63e3c321e1f462c222a46007070c4fe89c8239289fe9d9c4aff6ca847c56055",
+        "B/1119_1197_1212_normal/videos/chunk-000/observation.images.cam0/episode_000007.mp4": "fb75bd8e865571b931c62fbec3c4a4e218f9a68d2be9e0c76f15075483f1b89d",
+        "B/1119_1197_1212_normal/videos/chunk-000/observation.images.cam1/episode_000007.mp4": "3796c2026679ea094148767c7bb02b07874a31380b9196020493e0c046e1aa88",
+        "B/1119_1197_1212_normal/videos/chunk-000/observation.images.cam2/episode_000007.mp4": "9488c1a06d397adefa2b54898bf8a36f880093eee277265f788ddf0e7a6f9733",
+        "B/1119_1197_1212_normal/videos/chunk-000/observation.images.interaction/episode_000007.mp4": "34726de71cd8e0aeea10b89b0f81b5e9c8bd3f24dc30a6df64b6d34f9890cfc2"
+      }
+    },
+    {
+      "source": "/mnt/data/train_platform/datasets/tomato_sharpa/normal/full-block-more/subtask-roi/B/1119_1266_1268_normal",
+      "episode": 1,
+      "rows": 4158,
+      "source_recording_id": "5b8de64eb6604e869a756dd24ee97cde",
+      "files_sha256": {
+        "B/1119_1266_1268_normal/meta/info.json": "728ea2195381e8beda8c5bbe06b6abcb9d752d5133290cd6097159f407f243ab",
+        "B/1119_1266_1268_normal/meta/tasks.jsonl": "215abb61c0958b797f694ac2f029d5cccbde8b87b553837548165cf7a130361c",
+        "B/1119_1266_1268_normal/annotations/subtasks/coarse/episode_000001.json": "1b2b6f5f732cfe9238ef45cdbe08ec69836e9edb170a7c3441e06e07ac026d9d",
+        "B/1119_1266_1268_normal/data/chunk-000/episode_000001.parquet": "653404378e728ad5bb65e2c20a1f2a47586f73b24f8f11a519fa71751fe057c5",
+        "B/1119_1266_1268_normal/videos/chunk-000/observation.images.cam0/episode_000001.mp4": "8ab63e0be10712c1b4bb0104f341f21513aa7abb0c7e44a290e2686ccf631a84",
+        "B/1119_1266_1268_normal/videos/chunk-000/observation.images.cam1/episode_000001.mp4": "cdfe7197bc13a3fc3558f6fc3a161f0e4b13a5b0603be582b6f2046b7754445b",
+        "B/1119_1266_1268_normal/videos/chunk-000/observation.images.cam2/episode_000001.mp4": "cef077d2dde875f427baef425a51cdcea61483c4e5eb2b0b571dc75587115675",
+        "B/1119_1266_1268_normal/videos/chunk-000/observation.images.interaction/episode_000001.mp4": "5d8fb1a270b91f1776bb0dc93498e77ef55d9a710ff43218c226da09e15b062d"
+      }
+    }
+  ],
+  "checks": [
+    {
+      "prompt_mode": "stage",
+      "views": 3,
+      "preflight": {
+        "inputs": {
+          "prompt_mode": "stage",
+          "global_prompt": "Pick up the truss and pick tomatoes into the left basket",
+          "video_views": 3,
+          "image_keys": [
+            "base_0_rgb",
+            "left_wrist_0_rgb",
+            "right_wrist_0_rgb"
+          ]
+        },
+        "episodes": 13,
+        "frames": 27139,
+        "legal_windows": 26385,
+        "source_count": 13,
+        "data_policy": "all_sources",
+        "evaluation_scope": "training_data",
+        "training_action_semantics": "delta_arms_absolute_hands",
+        "K": 6,
+        "stride": 1,
+        "manifest_sha256": "9fe83b3da6589a91841e15aacf4dcbd3e3d8a001125d359ed9f41143cb37816c",
+        "normalization_sha256": "36f1f0c196fa0e778a7ce54a510c5b21226bc05a3c965ffa6949c3af02fde150",
+        "validation_sha256": "da24090001bca0ec284b233476cf14577ab8c2eb8f2a284f273f56ce2ef4f707",
+        "train_sources": 13,
+        "validation_sources": 0,
+        "t3_version": "flash-delta-t3-time-v1",
+        "timestamp": true,
+        "correlation_beta": 0.5,
+        "t3_sha256": "f62082ffcd470d8e41c5bdff9c5c1ce0b2215bcdea9a971d89fd6af669ec3926"
+      },
+      "sample_windows": 143,
+      "unique_prompts": [
+        "Left hand picks tomatoes into left basket while right hand holds truss",
+        "Right hand adjusts tomato truss position and orientation at the center",
+        "Right hand grasps and lifts the truss to the center",
+        "Right hand returns the held object to the right plate"
+      ],
+      "decoded_sources": 13,
+      "direct_vs_cached": "all leaves exactly equal",
+      "multiprocess_and_resume": "two batches and resumed cursor exactly equal",
+      "normalization": "real_stage_rgb3",
+      "t3_sha256": "f62082ffcd470d8e41c5bdff9c5c1ce0b2215bcdea9a971d89fd6af669ec3926",
+      "config_name": "pi05_sharpa_flash_delta_t3_f4_v1_stage_rgb3",
+      "experiment_name": "sharpa_flash_delta_t3_f4_s42_run01",
+      "global_prompt": "Pick up the truss and pick tomatoes into the left basket",
+      "data_seed": 42001
+    },
+    {
+      "prompt_mode": "stage",
+      "views": 4,
+      "preflight": {
+        "inputs": {
+          "prompt_mode": "stage",
+          "global_prompt": "Pick up the truss and pick tomatoes into the left basket",
+          "video_views": 4,
+          "image_keys": [
+            "base_0_rgb",
+            "left_wrist_0_rgb",
+            "right_wrist_0_rgb",
+            "interaction_0_rgb"
+          ]
+        },
+        "episodes": 13,
+        "frames": 27139,
+        "legal_windows": 26385,
+        "source_count": 13,
+        "data_policy": "all_sources",
+        "evaluation_scope": "training_data",
+        "training_action_semantics": "delta_arms_absolute_hands",
+        "K": 6,
+        "stride": 1,
+        "manifest_sha256": "b4599b3682ccedb0e5751528f8ce05d538122cdcd8be02072823881129d2e6e6",
+        "normalization_sha256": "36f1f0c196fa0e778a7ce54a510c5b21226bc05a3c965ffa6949c3af02fde150",
+        "validation_sha256": "da24090001bca0ec284b233476cf14577ab8c2eb8f2a284f273f56ce2ef4f707",
+        "train_sources": 13,
+        "validation_sources": 0,
+        "t3_version": "flash-delta-t3-time-v1",
+        "timestamp": true,
+        "correlation_beta": 0.5,
+        "t3_sha256": "f62082ffcd470d8e41c5bdff9c5c1ce0b2215bcdea9a971d89fd6af669ec3926"
+      },
+      "sample_windows": 143,
+      "unique_prompts": [
+        "Left hand picks tomatoes into left basket while right hand holds truss",
+        "Right hand adjusts tomato truss position and orientation at the center",
+        "Right hand grasps and lifts the truss to the center",
+        "Right hand returns the held object to the right plate"
+      ],
+      "decoded_sources": 13,
+      "direct_vs_cached": "all leaves exactly equal",
+      "multiprocess_and_resume": "two batches and resumed cursor exactly equal",
+      "normalization": "real_stage_rgb4",
+      "t3_sha256": "f62082ffcd470d8e41c5bdff9c5c1ce0b2215bcdea9a971d89fd6af669ec3926",
+      "config_name": "pi05_sharpa_flash_delta_t3_f4_v1_stage_rgb4",
+      "experiment_name": "sharpa_flash_delta_t3_f4_s42_run01",
+      "global_prompt": "Pick up the truss and pick tomatoes into the left basket",
+      "data_seed": 42001
+    },
+    {
+      "prompt_mode": "global",
+      "views": 3,
+      "preflight": {
+        "inputs": {
+          "prompt_mode": "global",
+          "global_prompt": "Pick up the truss and pick tomatoes into the left basket",
+          "video_views": 3,
+          "image_keys": [
+            "base_0_rgb",
+            "left_wrist_0_rgb",
+            "right_wrist_0_rgb"
+          ]
+        },
+        "episodes": 13,
+        "frames": 27139,
+        "legal_windows": 26385,
+        "source_count": 13,
+        "data_policy": "all_sources",
+        "evaluation_scope": "training_data",
+        "training_action_semantics": "delta_arms_absolute_hands",
+        "K": 6,
+        "stride": 1,
+        "manifest_sha256": "f5cc73c56a5302ae22a24d6684f3164ed6695ee82878adde2f1ed5ccb29450ce",
+        "normalization_sha256": "36f1f0c196fa0e778a7ce54a510c5b21226bc05a3c965ffa6949c3af02fde150",
+        "validation_sha256": "da24090001bca0ec284b233476cf14577ab8c2eb8f2a284f273f56ce2ef4f707",
+        "train_sources": 13,
+        "validation_sources": 0,
+        "t3_version": "flash-delta-t3-time-v1",
+        "timestamp": true,
+        "correlation_beta": 0.5,
+        "t3_sha256": "f62082ffcd470d8e41c5bdff9c5c1ce0b2215bcdea9a971d89fd6af669ec3926"
+      },
+      "sample_windows": 39,
+      "unique_prompts": [
+        "Pick up the truss and pick tomatoes into the left basket"
+      ],
+      "decoded_sources": 13,
+      "direct_vs_cached": "all leaves exactly equal",
+      "multiprocess_and_resume": "two batches and resumed cursor exactly equal",
+      "normalization": "real_global_rgb3",
+      "t3_sha256": "f62082ffcd470d8e41c5bdff9c5c1ce0b2215bcdea9a971d89fd6af669ec3926",
+      "config_name": "pi05_sharpa_flash_delta_t3_f4_v1_global_rgb3",
+      "experiment_name": "sharpa_flash_delta_t3_f4_s42_run01",
+      "global_prompt": "Pick up the truss and pick tomatoes into the left basket",
+      "data_seed": 42001
+    },
+    {
+      "prompt_mode": "global",
+      "views": 4,
+      "preflight": {
+        "inputs": {
+          "prompt_mode": "global",
+          "global_prompt": "Pick up the truss and pick tomatoes into the left basket",
+          "video_views": 4,
+          "image_keys": [
+            "base_0_rgb",
+            "left_wrist_0_rgb",
+            "right_wrist_0_rgb",
+            "interaction_0_rgb"
+          ]
+        },
+        "episodes": 13,
+        "frames": 27139,
+        "legal_windows": 26385,
+        "source_count": 13,
+        "data_policy": "all_sources",
+        "evaluation_scope": "training_data",
+        "training_action_semantics": "delta_arms_absolute_hands",
+        "K": 6,
+        "stride": 1,
+        "manifest_sha256": "e790856838ef5ed08011b38df341c7b551515204b4d621f2492f082e8192fa11",
+        "normalization_sha256": "36f1f0c196fa0e778a7ce54a510c5b21226bc05a3c965ffa6949c3af02fde150",
+        "validation_sha256": "da24090001bca0ec284b233476cf14577ab8c2eb8f2a284f273f56ce2ef4f707",
+        "train_sources": 13,
+        "validation_sources": 0,
+        "t3_version": "flash-delta-t3-time-v1",
+        "timestamp": true,
+        "correlation_beta": 0.5,
+        "t3_sha256": "f62082ffcd470d8e41c5bdff9c5c1ce0b2215bcdea9a971d89fd6af669ec3926"
+      },
+      "sample_windows": 39,
+      "unique_prompts": [
+        "Pick up the truss and pick tomatoes into the left basket"
+      ],
+      "decoded_sources": 13,
+      "direct_vs_cached": "all leaves exactly equal",
+      "multiprocess_and_resume": "two batches and resumed cursor exactly equal",
+      "normalization": "real_global_rgb4",
+      "t3_sha256": "f62082ffcd470d8e41c5bdff9c5c1ce0b2215bcdea9a971d89fd6af669ec3926",
+      "config_name": "pi05_sharpa_flash_delta_t3_f4_v1_global_rgb4",
+      "experiment_name": "sharpa_flash_delta_t3_f4_s42_run01",
+      "global_prompt": "Pick up the truss and pick tomatoes into the left basket",
+      "data_seed": 42001
+    }
+  ],
+  "scope": "CPU data and reduced model smoke tests only; no full-size GPU capacity, throughput or formal training validation",
+  "reduced_model": {
+    "actual_input": "13-source sample dataset; first sampled training window; stage Prompt; four RGB views",
+    "precision": "float32",
+    "network": "width32 depth1; SigLIP patches112; token IDs modulo128 for reduced vocabulary; no pretrained weights",
+    "finite_losses": {
+      "flow_matching_loss": 4.146719932556152,
+      "loss": 8.485098838806152,
+      "polynomial_consistency_loss": 4.33837890625
+    },
+    "checkpoint_next_update": "exactly equal across all state leaves",
+    "prediction_shape": [
+      1,
+      50,
+      58
+    ],
+    "gpu_tested": false
+  },
+  "model": "FLASH F4: time normalization over 54x58 targets; 406x406 correlated coefficients with beta=0.5; RTC=0",
+  "base_config_module": "training_configs.experiments.tomato_sharpa.flash.tomato_fr3_sharpa_flash_f4_v1",
+  "main_reference": {
+    "host": "tairan26",
+    "ui_job": "c0d99a112c7d434ca375744cb94e2472",
+    "status": "completed",
+    "prompt_mode": "stage",
+    "views": 4,
+    "batch_size": 256,
+    "checkpoint_steps_observed": [
+      "5000",
+      "10000",
+      "15000",
+      "25000",
+      "29999"
+    ],
+    "weights_loaded": false
+  },
+  "reproduction": "Build F4 config, apply GUI overrides for the listed mode/views and filtered sample roots, prepare independent assets, compare native and WorkerDataset observations, compare PrefetchedBatches at cursor0 and restored cursor1; reduced network runs step -> save_state -> restore_state -> exact next-step comparison with actual stage/rgb4 batch."
+}

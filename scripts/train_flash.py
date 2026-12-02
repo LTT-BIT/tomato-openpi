@@ -53,7 +53,10 @@ def step(config, rng, state, batch):
             )
             return fm, {"loss": fm, "flow_matching_loss": fm, "polynomial_consistency_loss": jnp.asarray(0.0)}
         augmented = model_lib.preprocess_observation(
-            jax.random.fold_in(jax.random.key(config.augmentation_seed), state.step), observation, train=True
+            jax.random.fold_in(jax.random.key(config.augmentation_seed), state.step),
+            observation,
+            train=True,
+            image_keys=config.model.image_keys,
         )
         mask, cache = m.encode_condition(augmented)
         values = m.loss_from_cache(

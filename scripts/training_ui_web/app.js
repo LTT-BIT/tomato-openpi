@@ -11,7 +11,7 @@ const statusNames = {queued:'等待中', running:'运行中', completed:'训练�
 const definitions = {
   identity: [['owner','配置负责人','text'],['exp_name','实验名称','text']],
   data: [['dataset_root','数据集目录（每行一个，可先添加父目录再识别）','paths'],['repo_id','数据集 repo_id','text'],['dataset_version','数据版本','text'],['sources','数据来源（每行一项）','lines'],['assets_dir','归一化统计父目录','path'],['asset_id','统计名称 asset_id','text']],
-  train: [['action_semantics','动作监督','action-semantics'],['batch_size','全局 batch size','int'],['num_train_steps','训练步数','int'],['peak_lr','峰值学习率','float'],['decay_lr','末尾学习率','float'],['warmup_steps','Warmup 步数','int'],['decay_steps','学习率衰减步数','int'],['num_workers','数据 workers','int'],['fsdp_devices','FSDP 分片数','int'],['action_horizon','动作 horizon','int'],['rtc_max_delay','Train RTC 最大延迟（动作步，0=关闭）','int']],
+  train: [['prompt_mode','Prompt 选择','prompt-mode'],['global_prompt','整体英文 Prompt（切回单一模式时保留）','text'],['video_views','图像输入','video-views'],['action_semantics','动作监督','action-semantics'],['batch_size','全局 batch size','int'],['num_train_steps','训练步数','int'],['peak_lr','峰值学习率','float'],['decay_lr','末尾学习率','float'],['warmup_steps','Warmup 步数','int'],['decay_steps','学习率衰减步数','int'],['num_workers','数据 workers','int'],['fsdp_devices','FSDP 分片数','int'],['action_horizon','动作 horizon','int'],['rtc_max_delay','Train RTC 最大延迟（动作步，0=关闭）','int']],
   advanced: [['log_interval','日志间隔','int'],['save_interval','权重保存间隔','int'],['keep_period','长期保留间隔（空=关闭）','optional-int'],['seed','总 seed','int'],['model_seed','模型 seed','int'],['data_seed','采样 seed','int'],['augmentation_seed','增强 seed','int'],['weight_decay','Weight decay','float'],['clip_gradient_norm','梯度裁剪','float'],['save_before_step','分阶段保存切换步数','int'],['save_steps_before','切换前保存步数（逗号分隔）','ints'],['save_interval_after','切换后保存间隔','int']],
   runtime: [['weight_path','基础权重 params 路径 / URL','path'],['project_name','W&B 项目','text'],['stats_batch_size','统计计算 batch size','int']],
 };
@@ -38,7 +38,11 @@ function updatePath(){
 function independentStats(){const suffix=fields.get('action_semantics').input.value==='delta'?'_delta':'';fields.get('asset_id').input.value='ui_'+fields.get('owner').input.value+'_'+fields.get('exp_name').input.value+suffix;fields.get('asset_id').input.dispatchEvent(new Event('input'));}
 function addField(container, definition, value, original) {
   const [key,label,type]=definition; const wrapper=node('label',label,(['path','paths','lines'].includes(type))?'full':'');
-  const input=document.createElement(['lines','paths'].includes(type)?'textarea':type==='action-semantics'?'select':'input');input.id='field-'+key;input.name=key;
+  const input=document.createElement(['lines','paths'].includes(type)?'textarea':['action-semantics','prompt-mode','video-views'].includes(type)?'select':'input');input.id='field-'+key;input.name=key;
+  if(type==='prompt-mode'||type==='video-views'){
+    const options=type==='prompt-mode'?[['global','单一整体 Prompt'],['stage','多个阶段 Prompt（缺标注时用 task）']]:[[3,'三路：主视角与双腕'],[4,'四路：增加 interaction 局部图']];
+    for(const [mode,text] of options){const option=node('option',text);option.value=mode;input.append(option);}
+  }
   if(type==='action-semantics'){
     for(const [mode,text] of [['absolute','absolute · 原始绝对目标'],['delta','delta · 关节目标减当前状态']]){const option=node('option',text);option.value=mode;input.append(option);}
     if(!protocol.delta_available){input.querySelector('[value=delta]').disabled=true;wrapper.append(node('small','当前仅番茄 Wuji / Sharpa 支持 delta。','default'));}
@@ -61,6 +65,13 @@ function addField(container, definition, value, original) {
     else if(name.value.endsWith('_'+old))name.value=name.value.slice(0,-old.length)+input.value;
     name.dispatchEvent(new Event('input'));input.dataset.previous=input.value;input.dispatchEvent(new Event('input'));independentStats();
   });
+  if(key==='prompt_mode'||key==='video_views')input.addEventListener('change',()=>{
+    const name=fields.get('exp_name').input;
+    name.value=name.value.replace(/_(stage|global)_rgb[34](?=_ui_f[0-4]$|$)/,'')+'_'+fields.get('prompt_mode').input.value+'_rgb'+fields.get('video_views').input.value;
+    name.dispatchEvent(new Event('input'));independentStats();
+    fields.get('global_prompt').input.disabled=fields.get('prompt_mode').input.value!=='global';
+  });
+  if(key==='global_prompt')input.addEventListener('change',independentStats);
   fields.set(key,{input,type});container.append(wrapper);
 }
 function fillForm(result) {
@@ -69,8 +80,9 @@ function fillForm(result) {
   initial=result.values;flashChoice=initial.flash_trial||result.protocol.flash_trial||"none";sourceHash=result.source_sha256;protocol=result.protocol;fields.clear();
   for(const [section,defs] of Object.entries(definitions)){
     const container=$(section+'-fields');container.replaceChildren();
-    for(const definition of defs){const key=definition[0];if(section==='advanced'&&!(key in initial))continue;let value=initial[key];if(key==='dataset_root')value=(initial.dataset_roots||[initial.dataset_root]).join('\n');if(key==='owner')value=result.owner;if(key==='exp_name')value=result.suggested_exp_name;if(key==='stats_batch_size')value=512;addField(container,definition,value,initial[key]);}
+    for(const definition of defs){const key=definition[0];if((section==='advanced'||['prompt_mode','video_views','global_prompt'].includes(key))&&!(key in initial))continue;let value=initial[key];if(key==='dataset_root')value=(initial.dataset_roots||[initial.dataset_root]).join('\n');if(key==='owner')value=result.owner;if(key==='exp_name')value=result.suggested_exp_name;if(key==='stats_batch_size')value=512;addField(container,definition,value,initial[key]);}
   }
+  if(fields.has('global_prompt'))fields.get('global_prompt').input.disabled=fields.get('prompt_mode').input.value!=='global';
   syncFlashFeatures();renderProtocol();
   if(result.shared_weights){const button=node('button','使用服务器公共权重','text-button');button.addEventListener('click',()=>{fields.get('weight_path').input.value=result.shared_weights;fields.get('weight_path').input.dispatchEvent(new Event('input'));});$('runtime-fields').append(button);}
   $('sampling-mode').value=initial.sampling_mode;$('groups').replaceChildren();for(const group of initial.sampling_groups)addGroup(group);
@@ -96,8 +108,8 @@ function changeFlashFeatures(){
   if(!protocol.flash_features_available||flashChoice==='custom')throw Error('当前配置不支持FLASH论文勾选');
   flashChoice=$('flash-timestamp').checked?($('flash-correlated').checked?'f4':'f2'):($('flash-correlated').checked?'f3':(initial.flash_trial==='f0'?'f0':'f1'));
   const name=fields.get('exp_name').input;
-  name.value=name.value.replace(/_ui_f[0-4]$/,'')+'_ui_'+flashChoice;
-  if(flashChoice===initial.flash_trial&&Number(fields.get('action_horizon').input.value)===initial.action_horizon&&fields.get('dataset_root').input.value===(initial.dataset_roots||[initial.dataset_root]).join('\n')){fields.get('asset_id').input.value=initial.asset_id;}
+  name.value=name.value.replace(/_ui_f[0-4](?=_(stage|global)_rgb[34]$|$)/,'')+'_ui_'+flashChoice;
+  if((!fields.has('prompt_mode')||(fields.get('prompt_mode').input.value===initial.prompt_mode&&Number(fields.get('video_views').input.value)===initial.video_views&&fields.get('global_prompt').input.value===initial.global_prompt))&&flashChoice===initial.flash_trial&&Number(fields.get('action_horizon').input.value)===initial.action_horizon&&fields.get('dataset_root').input.value===(initial.dataset_roots||[initial.dataset_root]).join('\n')){fields.get('asset_id').input.value=initial.asset_id;}
   else{independentStats();}
   $('sampling-mode').value='epoch_shuffle';$('groups').replaceChildren();$('groups-panel').classList.add('hidden');
   syncFlashFeatures();renderProtocol();updatePath();
@@ -182,7 +194,7 @@ function request(){
   if(!baseline)throw Error('请先选择配置');
   if($('dataset-candidates').children.length)throw Error('请先点击“应用选中数据集”，再检查或启动训练');
   const values={};let owner,statsBatch;
-  for(const [key,{input,type}] of fields){let value=input.value.trim();if(type==='int'||type==='float')value=value===''?NaN:Number(value);if(type==='optional-int')value=value===''?null:Number(value);if(type==='lines')value=value.split('\n').map(v=>v.trim()).filter(Boolean);if(type==='ints')value=parseIds(value);if(typeof value==='number'&&!Number.isFinite(value))throw Error(key+' 请输入有效数值');if(key==='owner')owner=value;else if(key==='stats_batch_size')statsBatch=value;else values[key]=value;}
+  for(const [key,{input,type}] of fields){let value=input.value.trim();if(type==='int'||type==='float'||type==='video-views')value=value===''?NaN:Number(value);if(type==='optional-int')value=value===''?null:Number(value);if(type==='lines')value=value.split('\n').map(v=>v.trim()).filter(Boolean);if(type==='ints')value=parseIds(value);if(typeof value==='number'&&!Number.isFinite(value))throw Error(key+' 请输入有效数值');if(key==='owner')owner=value;else if(key==='stats_batch_size')statsBatch=value;else values[key]=value;}
   const roots=datasetPaths(values.dataset_root);values.dataset_root=roots[0]||'';if(roots.length>1)values.dataset_roots=roots;
   values.flash_trial=flashChoice;
   values.sampling_mode=$('sampling-mode').value;values.sampling_groups=[];

@@ -4,6 +4,7 @@
 import ast
 from contextlib import suppress
 from dataclasses import asdict
+from dataclasses import fields
 from dataclasses import replace
 from datetime import datetime
 import getpass
@@ -251,6 +252,10 @@ def config_values(config) -> dict:
     )
     if len(config.data.lerobot_datasets) > 1:
         values["dataset_roots"] = [spec.root for spec in config.data.lerobot_datasets]
+    if config.policy_metadata.get("algorithm") in ("flash", "flash_reference"):
+        from openpi.training.flash_inputs import input_values
+
+        values.update(input_values(config))
     return values
 
 
@@ -297,6 +302,9 @@ def apply_overrides(config, values: dict):
     """Only allow presentation fields; preserve embodiment, task view and freeze filter."""
     allowed = set(TRAIN_INTS + LR_FIELDS + OPT_FIELDS + TEXT_FIELDS + SCHEDULE_FIELDS) | {
         "flash_trial",
+        "prompt_mode",
+        "video_views",
+        "global_prompt",
         "action_horizon",
         "rtc_max_delay",
         "action_semantics",
@@ -316,6 +324,13 @@ def apply_overrides(config, values: dict):
     }
     if missing := required - set(values):
         raise ValueError(f"缺少参数: {sorted(missing)}")
+    source_inputs = None
+    if config.policy_metadata.get("algorithm") in ("flash", "flash_reference"):
+        from openpi.training.flash_inputs import input_values
+
+        source_inputs = input_values(config)
+    elif any(key in values for key in ("prompt_mode", "video_views", "global_prompt")):
+        raise ValueError("当前输入选择仅支持 FLASH 和同数据对照")
     config = flash_ui.select(config, values.get("flash_trial", flash_ui.selected(config)), values["asset_id"])
     source_semantics = "delta" if getattr(config.data, "extra_delta_transform", False) else "absolute"
     action_semantics = values.get("action_semantics", source_semantics)
@@ -493,6 +508,44 @@ def apply_overrides(config, values: dict):
             "source_datasets": values["sources"],
         },
     )
+    if source_inputs is not None:
+        from openpi.training.flash_inputs import CAMERAS
+        from openpi.training.flash_inputs import FlashInputView
+        from openpi.training.flash_inputs import input_contract
+
+        selected = {key: values.get(key, original) for key, original in source_inputs.items()}
+        count = selected["video_views"]
+        if type(count) is not int or count not in (3, 4):
+            raise ValueError("FLASH 图像路数必须为 3 或 4")
+        if selected != source_inputs and values["asset_id"] == config.data.assets.asset_id:
+            raise ValueError("切换 Prompt / 图像输入必须使用新的 asset_id")
+        base = config.data.base_config
+        view = FlashInputView(
+            **{f.name: getattr(base, f.name) for f in fields(train_config.DataConfig)},
+            prompt_mode=selected["prompt_mode"],
+            global_prompt=selected["global_prompt"],
+        )
+        keys = tuple(CAMERAS)[:count]
+        result = replace(
+            result,
+            data=replace(result.data, base_config=view),
+            model=replace(result.model, image_keys=keys),
+            name=f"{result.name}_{selected['prompt_mode']}_rgb{count}" if selected != source_inputs else result.name,
+            policy_metadata={
+                **result.policy_metadata,
+                "camera_keys": [CAMERAS[k] for k in keys],
+                "visual_tokens": count * 256,
+                "prompt_mode": selected["prompt_mode"],
+                "prompt_source": "fixed_global_prompt"
+                if selected["prompt_mode"] == "global"
+                else "annotations/subtasks/coarse or meta/tasks.jsonl",
+                "prompt_example": selected["global_prompt"],
+                "offline_roi_uses_future_annotation": count == 4,
+            }
+            if selected != source_inputs
+            else result.policy_metadata,
+        )
+        input_contract(result)
     validate_config(result)
     if result.policy_metadata.get("algorithm") in ("flash", "flash_reference"):
         from openpi.training.flash_loader import validate_prefetch_workers

@@ -21,12 +21,9 @@ from openpi.models import model as model_lib
 from openpi.policies.fr3_sharpa_protocol import ORDER
 from openpi.shared import normalize
 from openpi.shared.local_storage import new_artifact_directory
-
-CAMERAS = {
-    "base_0_rgb": "observation.images.cam0",
-    "left_wrist_0_rgb": "observation.images.cam2",
-    "right_wrist_0_rgb": "observation.images.cam1",
-}
+from openpi.training.flash_inputs import CAMERAS
+from openpi.training.flash_inputs import input_contract
+from openpi.training.flash_inputs import stage_prompt
 
 
 def is_flash(config):
@@ -41,7 +38,7 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
-def read_numeric(record):
+def read_numeric(record, *, include_available=False):
     info = record["info"]
     names = info["features"]["action"]["names"]
     if not all(n.endswith((".position", ".command")) for n in names):
@@ -50,9 +47,12 @@ def read_numeric(record):
     state_names = info["features"]["observation.state"]["names"]
     if len(action_names) != 58 or set(action_names) != set(ORDER):
         raise ValueError("FLASH joint names/order do not match Sharpa protocol")
-    table = pq.read_table(
-        record["path"], columns=["action", "observation.state", "frame_index", "timestamp", "task_index"]
-    )
+    columns = ["action", "observation.state", "frame_index", "timestamp", "task_index"]
+    available_key = "observation.interaction_available"
+    has_available = available_key in info["features"]
+    if include_available and has_available:
+        columns.append(available_key)
+    table = pq.read_table(record["path"], columns=columns)
     actions = np.asarray(table["action"].to_pylist(), np.float32)[:, [action_names.index(n) for n in ORDER]]
     states = np.asarray(table["observation.state"].to_pylist(), np.float32)[
         :, [state_names.index(n + ".position") for n in ORDER]
@@ -68,16 +68,26 @@ def read_numeric(record):
     ):
         raise ValueError("Nonfinite or non-30Hz trajectory")
     tasks = np.asarray(table["task_index"].to_pylist()).reshape(-1)
+    if include_available:
+        available = (
+            np.asarray(table[available_key].to_pylist(), bool).reshape(-1)
+            if has_available
+            else np.ones(len(actions), bool)
+        )
+        return actions, states, tasks, available
     return actions, states, tasks
 
 
 def inventory(config):
+    inputs = input_contract(config)
     records = []
     for spec in config.data.lerobot_datasets:
         root = Path(spec.root).resolve()
         info = json.loads((root / "meta/info.json").read_text())
         if info["fps"] != 30 or info["features"]["action"]["shape"] != [58]:
             raise ValueError("FLASH requires normal 30Hz, 58D LeRobot data")
+        if missing := [CAMERAS[key] for key in inputs["image_keys"] if CAMERAS[key] not in info["features"]]:
+            raise ValueError(f"Selected RGB views missing at {root}: {missing}")
         tasks = {
             str(t["task_index"]): t["task"]
             for t in map(json.loads, (root / "meta/tasks.jsonl").read_text().splitlines())
@@ -104,6 +114,7 @@ def inventory(config):
                     "mtime_ns": stat.st_mtime_ns,
                     "info": info,
                     "tasks": tasks,
+                    **(stage_prompt(root, i, ep["length"]) if inputs["prompt_mode"] == "stage" else {}),
                 }
             )
     if not records:
@@ -144,7 +155,8 @@ def prepare(config, *, batch_size=512):
         lo, hi = np.quantile(array, [0.01, 0.99], axis=0)
         stats[name] = normalize.NormStats(mean=array.mean(axis=0), std=array.std(axis=0), q01=lo, q99=hi)
     contract = {
-        "version": 1,
+        "version": 2,
+        "inputs": input_contract(config),
         "action_semantics": "absolute",
         "horizon": 50,
         "history": 8,
@@ -202,6 +214,7 @@ def preflight(config, *, require_norm=True):
     policy = data_policy(config)
     records = inventory(config)
     result = {
+        "inputs": input_contract(config),
         "episodes": len(records),
         "frames": sum(r["rows"] for r in records),
         "legal_windows": sum(r["rows"] - 58 for r in records),
@@ -222,6 +235,8 @@ def preflight(config, *, require_norm=True):
     unsigned = {k: v for k, v in manifest.items() if k != "sha256"}
     if digest(unsigned) != manifest["sha256"] or seal["manifest_sha256"] != manifest["sha256"]:
         raise ValueError("FLASH manifest fingerprint mismatch")
+    if manifest["contract"].get("inputs") != input_contract(config):
+        raise ValueError("FLASH prompt/camera contract changed; use a new asset_id")
     if manifest["contract"].get("data_policy", "source_holdout") != policy:
         raise ValueError("FLASH data policy changed; use a new asset_id")
     if manifest["records"] != records or manifest["contract"]["data_seed"] != config.data_seed:
@@ -292,6 +307,8 @@ class NativeDataset:
         preflight(config)
         torch.set_num_threads(1)
         self.config = config
+        self.inputs = input_contract(config)
+        self.cameras = {key: CAMERAS[key] for key in self.inputs["image_keys"]}
         self.directory = asset_directory(config)
         self.manifest = json.loads((self.directory / "flash_manifest.json").read_text())
         self.stats = normalize.load(self.directory)
@@ -322,20 +339,28 @@ class NativeDataset:
         if not 7 <= start <= record["rows"] - 52:
             raise ValueError("History/target outside episode")
         if ident not in self.numeric:
-            self.numeric[ident] = read_numeric(record)
-        actions, states, tasks = self.numeric[ident]
+            self.numeric[ident] = read_numeric(record, include_available=True)
+        actions, states, tasks, _ = self.numeric[ident]
+        if self.inputs["prompt_mode"] == "global":
+            prompt = self.inputs["global_prompt"]
+        elif record.get("prompt_segments"):
+            segments = record["prompt_segments"]
+            ends = [segment[0] for segment in segments]
+            prompt = segments[int(np.searchsorted(ends, start, side="right"))][1]
+        else:
+            prompt = str(record["tasks"][str(int(tasks[start]))])
         return (
             states[start - 7 : start + 1],
             actions[start - 2 : start + 52],
             states[start],
-            str(record["tasks"][str(int(tasks[start]))]),
+            prompt,
         )
 
     def image(self, index, role):
         record = self.records[index["id"]]
         info, i = record["info"], record["episode"]
         path = Path(record["root"]) / info["video_path"].format(
-            episode_chunk=i // info["chunks_size"], episode_index=i, video_key=CAMERAS[role]
+            episode_chunk=i // info["chunks_size"], episode_index=i, video_key=self.cameras[role]
         )
         with av.open(str(path)) as container:
             stream = container.streams.video[0]
@@ -373,10 +398,13 @@ class NativeDataset:
         stat = self.stats["state"]
         normalized = (state - stat.q01) / (stat.q99 - stat.q01 + 1e-6) * 2 - 1
         tokens, mask = self.tokenizer.tokenize(prompt, normalized)
-        images = {key: self.resize_image(self.image(index, key)) for key in CAMERAS}
+        images = {key: self.resize_image(self.image(index, key)) for key in self.cameras}
+        masks = {k: np.ones(1, bool) for k in images}
+        if "interaction_0_rgb" in images:
+            masks["interaction_0_rgb"] = np.asarray([self.numeric[index["id"]][3][index["start"]]], bool)
         obs = model_lib.Observation(
             images=images,
-            image_masks={k: np.ones(1, bool) for k in images},
+            image_masks=masks,
             state=np.asarray(normalized[None], np.float32),
             tokenized_prompt=np.asarray(tokens[None], np.int32),
             tokenized_prompt_mask=np.asarray(mask[None]),

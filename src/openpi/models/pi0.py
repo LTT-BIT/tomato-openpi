@@ -66,6 +66,7 @@ def posemb_sincos(
 class Pi0(_model.BaseModel):
     def __init__(self, config: pi0_config.Pi0Config, rngs: nnx.Rngs):
         super().__init__(config.action_dim, config.action_horizon, config.max_token_len)
+        self.image_keys = config.image_keys
         self.pi05 = config.pi05
         self.rtc_max_delay = config.rtc_max_delay
         paligemma_config = _gemma.get_config(config.paligemma_variant)
@@ -208,7 +209,9 @@ class Pi0(_model.BaseModel):
             preprocess_rng, noise_rng, time_rng = jax.random.split(rng, 3)
         if augmentation_rng is not None:
             preprocess_rng = augmentation_rng
-        observation = _model.preprocess_observation(preprocess_rng, observation, train=train)
+        observation = _model.preprocess_observation(
+            preprocess_rng, observation, train=train, image_keys=self.image_keys
+        )
 
         batch_shape = actions.shape[:-2]
         noise = jax.random.normal(noise_rng, actions.shape)
@@ -272,7 +275,7 @@ class Pi0(_model.BaseModel):
             self.action_dim,
         ):
             raise ValueError("prefix_actions must have shape (batch, action_horizon, action_dim)")
-        observation = _model.preprocess_observation(None, observation, train=False)
+        observation = _model.preprocess_observation(None, observation, train=False, image_keys=self.image_keys)
         # note that we use the convention more common in diffusion literature, where t=1 is noise and t=0 is the target
         # distribution. yes, this is the opposite of the pi0 paper, and I'm sorry.
         dt = -1.0 / num_steps
