@@ -1,14 +1,14 @@
-"""Map explicit GUI feature selections to isolated FLASH F0-F4 recipes."""
+"""Compose FLASH action representation, time normalization and noise independently."""
 
 from dataclasses import fields
 from dataclasses import replace
+import math
 
 from openpi.models.pi0_flash import Pi0FlashConfig
 from openpi.models.pi0_flash_delta_t3 import FlashDeltaT3WeightLoader
 from openpi.models.pi0_flash_delta_t3 import Pi0FlashDeltaT3Config
+from openpi.shared.flash_delta_t3 import VERSION
 from openpi.training.weight_loaders import PartialCheckpointWeightLoader
-
-TRIALS = {"f1": (False, 0.0), "f2": (True, 0.0), "f3": (False, 0.5), "f4": (True, 0.5)}
 
 
 def available(config):
@@ -20,48 +20,53 @@ def available(config):
     )
 
 
-def selected(config):
-    if type(config.model) is Pi0FlashConfig:
-        return "f0"
-    if type(config.model) is Pi0FlashDeltaT3Config:
-        return next(
-            (key for key, pair in TRIALS.items() if pair == (config.model.timestamp, config.model.correlation_beta)),
-            "custom",
-        )
-    return "none"
+def options(config):
+    return {
+        "action_semantics": "delta" if getattr(config.model, "delta", False) else "absolute",
+        "flash_timestamp": getattr(config.model, "timestamp", False),
+        "flash_correlation_beta": getattr(config.model, "correlation_beta", 0.0),
+    }
 
 
-def select(config, trial, asset_id):
-    if trial == selected(config):
+def configure(config, *, action_semantics, flash_timestamp, flash_correlation_beta, asset_id):
+    selected = {
+        "action_semantics": action_semantics,
+        "flash_timestamp": flash_timestamp,
+        "flash_correlation_beta": flash_correlation_beta,
+    }
+    beta = flash_correlation_beta
+    if action_semantics not in ("absolute", "delta") or type(flash_timestamp) is not bool:
+        raise ValueError("FLASH requires absolute/delta and a boolean time normalization option")
+    if isinstance(beta, bool) or not isinstance(beta, int | float) or not math.isfinite(beta) or not 0 <= beta < 1:
+        raise ValueError("FLASH correlation beta must be finite and in [0,1)")
+    if selected == options(config):
         return config
-    if not available(config) or trial not in ("f0", *TRIALS):
-        raise ValueError("论文勾选仅支持30Hz FLASH全参 F0-F4")
+    if not available(config):
+        raise ValueError("独立算法选项仅支持30Hz FLASH全参")
     if asset_id == config.data.assets.asset_id:
-        raise ValueError("切换FLASH算法必须使用新的 asset_id")
+        raise ValueError("切换FLASH动作表示或算法必须使用新的 asset_id")
     if type(config.weight_loader) not in (PartialCheckpointWeightLoader, FlashDeltaT3WeightLoader):
         raise ValueError("切换FLASH算法需要显式定义与基础权重匹配的加载器")
     args = {f.name: getattr(config.model, f.name) for f in fields(Pi0FlashConfig)}
-    metadata = {k: v for k, v in config.policy_metadata.items() if k not in ("flash_trial", "flash_t3_version")}
-    if trial == "f0":
+    metadata = {k: v for k, v in config.policy_metadata.items() if k != "flash_t3_version"}
+    if action_semantics == "absolute" and not flash_timestamp and beta == 0:
         model = Pi0FlashConfig(**args)
         loader = PartialCheckpointWeightLoader(
             config.weight_loader.params_path, config.weight_loader.skip_on_mismatch_regex
         )
-        metadata["training_action_semantics"] = "absolute"
     else:
-        timestamp, beta = TRIALS[trial]
-        model = Pi0FlashDeltaT3Config(**args, timestamp=timestamp, correlation_beta=beta)
-        loader = FlashDeltaT3WeightLoader(config.weight_loader.params_path, config.weight_loader.skip_on_mismatch_regex)
-        metadata.update(
-            flash_trial=trial,
-            flash_t3_version="flash-delta-t3-time-v1",
-            training_action_semantics="delta_arms_absolute_hands",
+        model = Pi0FlashDeltaT3Config(
+            **args, delta=action_semantics == "delta", timestamp=flash_timestamp, correlation_beta=beta
         )
+        loader = FlashDeltaT3WeightLoader(config.weight_loader.params_path, config.weight_loader.skip_on_mismatch_regex)
+        metadata["flash_t3_version"] = VERSION
+    metadata["training_action_semantics"] = "delta_arms_absolute_hands" if action_semantics == "delta" else "absolute"
+    label = f"{action_semantics}_t{int(flash_timestamp)}_b{beta:g}".replace(".", "p")
     return replace(
         config,
         model=model,
         weight_loader=loader,
-        name=f"{config.name}_ui_{trial}",
+        name=f"{config.name}_{label}",
         policy_metadata=metadata,
         freeze_filter=model.get_freeze_filter(),
     )

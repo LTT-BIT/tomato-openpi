@@ -72,7 +72,7 @@ def baseline_catalog() -> list[dict]:
         entries.append(
             {
                 "id": ".".join(path.relative_to(root).with_suffix("").parts),
-                "label": f"{path.stem.rsplit('_', 2)[-2].upper() + ' / ' if re.search(r'_flash_f[1-4]_', path.stem) else ''}{TASK_LABELS.get(task, task)} / {'π05 对照（同 FLASH 数据）' if 'reference' in path.stem else 'FLASH 全参' if 'flash' in path.stem else 'LoRA' if 'lora' in path.stem else '全参'}",
+                "label": f"{TASK_LABELS.get(task, task)} / {'π05 对照（同 FLASH 数据）' if 'reference' in path.stem else 'FLASH 全参' if 'flash' in path.stem else 'LoRA' if 'lora' in path.stem else '全参'}",
                 "task": task,
                 "kind": "experiment" if path.parent.name == "flash" else "baseline",
                 "file": str(path.relative_to(root)),
@@ -223,7 +223,9 @@ def changed_parameters(module: str, values: dict) -> list[str]:
 
 
 def delta_supported(config) -> bool:
-    if config.policy_metadata.get("algorithm") in ("flash", "flash_reference"):
+    if config.policy_metadata.get("algorithm") == "flash":
+        return flash_ui.available(config)
+    if config.policy_metadata.get("algorithm") == "flash_reference":
         return False
     return isinstance(config.data, train_config.LeRobotFr3WujiDataConfig | train_config.LeRobotFr3SharpaDataConfig)
 
@@ -246,10 +248,11 @@ def config_values(config) -> dict:
         action_horizon=config.model.action_horizon,
         rtc_max_delay=config.model.rtc_max_delay,
         action_semantics="delta" if getattr(config.data, "extra_delta_transform", False) else "absolute",
-        flash_trial=flash_ui.selected(config),
         sampling_mode=config.sampling_mode,
         sampling_groups=[asdict(group) for group in config.sampling_groups],
     )
+    if config.policy_metadata.get("algorithm") == "flash":
+        values.update(flash_ui.options(config))
     if len(config.data.lerobot_datasets) > 1:
         values["dataset_roots"] = [spec.root for spec in config.data.lerobot_datasets]
     if config.policy_metadata.get("algorithm") in ("flash", "flash_reference"):
@@ -282,7 +285,6 @@ def defaults(module: str) -> dict:
             if getattr(config.data.base_config, "task_view", None)
             else None,
             "flash": config.policy_metadata.get("algorithm") in ("flash", "flash_reference"),
-            "flash_trial": flash_ui.selected(config),
             "flash_features_available": flash_ui.available(config),
             "flash_reference": config.policy_metadata.get("algorithm") == "flash_reference",
             "data_policy": config.policy_metadata.get("data_policy"),
@@ -301,7 +303,8 @@ def identifier(value: str, label: str) -> str:
 def apply_overrides(config, values: dict):
     """Only allow presentation fields; preserve embodiment, task view and freeze filter."""
     allowed = set(TRAIN_INTS + LR_FIELDS + OPT_FIELDS + TEXT_FIELDS + SCHEDULE_FIELDS) | {
-        "flash_trial",
+        "flash_timestamp",
+        "flash_correlation_beta",
         "prompt_mode",
         "video_views",
         "global_prompt",
@@ -331,13 +334,22 @@ def apply_overrides(config, values: dict):
         source_inputs = input_values(config)
     elif any(key in values for key in ("prompt_mode", "video_views", "global_prompt")):
         raise ValueError("当前输入选择仅支持 FLASH 和同数据对照")
-    config = flash_ui.select(config, values.get("flash_trial", flash_ui.selected(config)), values["asset_id"])
-    source_semantics = "delta" if getattr(config.data, "extra_delta_transform", False) else "absolute"
+    native_flash = config.policy_metadata.get("algorithm") == "flash"
+    if native_flash:
+        selection = {key: values.get(key, default) for key, default in flash_ui.options(config).items()}
+        config = flash_ui.configure(config, **selection, asset_id=values["asset_id"])
+    elif any(key in values for key in ("flash_timestamp", "flash_correlation_beta")):
+        raise ValueError("独立算法选项仅支持 FLASH")
+    source_semantics = (
+        flash_ui.options(config)["action_semantics"]
+        if native_flash
+        else ("delta" if getattr(config.data, "extra_delta_transform", False) else "absolute")
+    )
     action_semantics = values.get("action_semantics", source_semantics)
     if config.policy_metadata.get("algorithm") in ("flash", "flash_reference") and (
-        action_semantics != "absolute" or values.get("rtc_max_delay", 0)
+        (not native_flash and action_semantics != "absolute") or values.get("rtc_max_delay", 0)
     ):
-        raise ValueError("Standard FLASH requires Absolute actions and RTC=0")
+        raise ValueError("FLASH requires RTC=0 and Absolute source data")
     if action_semantics not in ("absolute", "delta"):
         raise ValueError("动作监督只能选择 absolute 或 delta")
     delta_available = delta_supported(config)
@@ -455,7 +467,7 @@ def apply_overrides(config, values: dict):
         repo_id=values["repo_id"],
         lerobot_datasets=specs,
         assets=replace(config.data.assets, assets_dir=paths["assets_dir"], asset_id=values["asset_id"]),
-        **({"extra_delta_transform": action_semantics == "delta"} if delta_available else {}),
+        **({"extra_delta_transform": action_semantics == "delta" and not native_flash} if delta_available else {}),
     )
     name = config.name
     if action_semantics != source_semantics:
@@ -496,7 +508,7 @@ def apply_overrides(config, values: dict):
             **{key: value for key, value in config.policy_metadata.items() if key != "dataset_roots"},
             **(
                 {"training_action_semantics": "delta_arm_joint_target_absolute_hand"}
-                if action_semantics == "delta"
+                if action_semantics == "delta" and not native_flash
                 else {"training_action_semantics": "absolute_joint_target"}
                 if action_semantics != source_semantics
                 else {}
@@ -553,11 +565,6 @@ def apply_overrides(config, values: dict):
 
         validate_prefetch_workers(result.num_workers)
         result = bind_stats(result)
-        if hasattr(result.model, "t3_assets"):
-            result = replace(
-                result,
-                policy_metadata={**result.policy_metadata, "training_action_semantics": "delta_arms_absolute_hands"},
-            )
     return result
 
 

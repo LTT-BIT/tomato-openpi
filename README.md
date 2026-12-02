@@ -318,21 +318,21 @@ FLASH 已新增显式 **FullFT** 模式：`Pi0FlashConfig(freeze_vlm=False)` 训
 
 ### FLASH 正式全参训练入口（paper-flash-test）
 
-28 服务器沿用 `/home/mengxiang/workspace/code/tomato-openpi-sharpa`，在本分支运行 `bash scripts/python.sh -m scripts.training_ui --port 8765`。UI 显示实际分支和版本，提供独立的 FLASH 全参及使用同一数据的 π₀.₅ 对照，不合并 Delta/T3 代码。
+28 服务器沿用 `/home/mengxiang/workspace/code/tomato-openpi-sharpa`，在本分支运行 `bash scripts/python.sh -m scripts.training_ui --port 8765`。UI 显示实际分支和版本，提供独立的 FLASH 全参及使用同一数据的 π₀.₅ 对照，当前独立选项见下方 FLASH 动作表示与 T3 说明。
 
 UI 与命令行共用 `training_configs.common.CUDA_MEMORY_SETTINGS`；GPU 训练子进程显式设置 `XLA_PYTHON_CLIENT_PREALLOCATE=true`、`XLA_PYTHON_CLIENT_MEM_FRACTION=0.90`，并将生效值写入任务状态和控制台日志；容量验收与正式入口均启用 state buffer donation。此前 Batch512 单步验收不能替代修正后正式入口的容量复验：2026-11-04 首次正式启动在首步 OOM，未生成有效训练步或模型 Checkpoint。环境配置补齐不代表 OOM 已解决，重新长训前需受控复验。
 
 - FLASH：`training_configs.experiments.tomato_sharpa.flash.tomato_fr3_sharpa_flash_fullft_v1`；对照：同目录 `tomato_fr3_sharpa_reference_fullft_v1`。VLM 与 Action Expert 均训练，从 `pi05_base`、新 AdamW、Step 0 开始。
 - 数据为 `normal/no-block-one` 七个实际 LeRobot 根目录，共 480 集、451270 帧；按最新要求全部 480 个原始录制源参与训练，窗口等权 epoch_shuffle，不设置 A/B 权重，不留独立验证源。归一化使用全部训练来源；统计、Manifest、64 个固定训练内监测窗口及各自 SHA256 保存在 `assets/normal480_flash_absolute_k6_s1_all_sources_v2`。旧 384/96 划分资产保留，不覆盖。首次准备：`bash scripts/python.sh -m scripts.compute_experiment_norm training_configs.experiments.tomato_sharpa.flash.tomato_fr3_sharpa_flash_fullft_v1`；已存在时只核验，不覆盖。
 - Absolute `(50,58)`，K=6（7 个系数 token）、stride=1；当前测量历史 `(8,58)`，监督扩展目标 `(54,58)`，未来目标不进入条件输入。不是论文 stride=4 长时实验。
-- 按 2026-11-03 实际 T3 运行对齐：global batch 512、8 卡 FSDP、8000 个优化器步骤、每 2000 步保存并保留这些节点；peak LR=2.5e-5、warmup=1000、decay_steps=30000、末尾 LR=2.5e-6、weight_decay=1e-10、梯度裁剪=1。注意 decay_steps=30000 是昨天实际使用的学习率调度长度，并非本次训练步数；UI 可调整预算和优化器。64 个窗口仅用于训练内监测，指标不能称为独立验证或泛化表现。FLASH 与对照沿用相同来源、统计、窗口和预算。FLASH 禁止叠加 Delta、RTC 或有放回分组采样。
+- 按 2026-11-03 实际 T3 运行对齐：global batch 512、8 卡 FSDP、8000 个优化器步骤、每 2000 步保存并保留这些节点；peak LR=2.5e-5、warmup=1000、decay_steps=30000、末尾 LR=2.5e-6、weight_decay=1e-10、梯度裁剪=1。注意 decay_steps=30000 是昨天实际使用的学习率调度长度，并非本次训练步数；UI 可调整预算和优化器。64 个窗口仅用于训练内监测，指标不能称为独立验证或泛化表现。FLASH 与对照沿用相同来源、统计、窗口和预算。FLASH 的 Delta 在模型内部选择；禁止 RTC 或有放回分组采样。
 - 启动经过 `scripts.run_training` 的预检和运行记录，调用 `scripts.train_flash`；保存完整模型/优化器、global step、数据资产及恢复契约。恢复核对代码、配置、数据 Hash，重建优化器布局并从完成步数确定下一窗口；PRNG 由 seed 和 global step 派生。保存后才做周期评估，避免评估错误导致该次权重丢失。
 - 真实全尺寸验收：8 卡、3353487146 参数、视觉/语言/Expert 梯度均非零、输出 `(8,50,58)`；模型与 Adam 恢复最大差为 0，恢复后的下一更新最大差 `1.74623e-10`，不声称 bitwise 一致。稳定更新约 0.73 秒/步（不含首次编译），JAX 活跃峰值约 23.8 GiB/卡，池预留约 32 GiB/卡；正式长训耗时仍需实际测量。
 - 本次离线验收累计 5 次更新计算（其中有恢复重算），独立于正式预算，正式训练尚未开始。临时完整验收 Checkpoint 已删除，保留小型结果和 W&B offline 日志；后续需 `wandb sync`，未声称已上传 W&B。验收命令入口 `python -m scripts.verify_flash_backend --help`；其小样本 MAE 不是正式训练收敛结论。
 
 与昨天 T3 的采样原则一致，但 FLASH 需要 8 帧历史及 54 帧监督，合法窗口为 423430 个；昨天 T3 的 50 帧完整窗口为 427750 个。模型、动作表示与窗口条件不同，不能称为所有配置完全相同。
 
-正式训练、完整公平对照和实机部署是后续独立阶段；启动 UI 不会自动启动训练。RTC/Delta 分支继续独立维护，不能以接 UI 为由迁入 FLASH 算法。
+正式训练、完整公平对照和实机部署是后续独立阶段；启动 UI 不会自动启动训练。FLASH 始终关闭 Train RTC。
 
 训练 UI 的个人配置使用中文方法、数据范围和已记录 Batch 展示；补充归一化与噪声说明，原文件名在悬停提示中保留。其他分支依赖缺失的 Delta/T3 配置折叠到“其他分支的历史配置”，禁止误选；只调整展示，不重命名配置文件、实验路径或 Checkpoint，也不执行历史配置来生成目录。
 
@@ -342,7 +342,7 @@ normal 数据快捷按钮会识别并直接应用真实 LeRobot 成员目录；�
 
 ### FLASH 统一多进程预读
 
-使用 `openpi.training.flash_loader.PrefetchedBatches`：常驻 spawn CPU 进程数由 `num_workers` 控制（正式配方为 8），每 worker 预取 2 个小批任务，按原始 sample cursor 保序拼回全局 Batch。每 worker 最多保留 16 个视频解码器和 128 张缩放后图像；FFmpeg 单线程，加载进程不接触 GPU。窗口索引、视频时间对齐、图像缩放、Token、Normalization、历史和标签沿用原实现。FLASH（含 F1–F4 与同数据 π05 对照）训练只使用多进程预读，要求 `num_workers>=1`；UI 和命令行都无需额外 export。已移除 legacy 训练分支、零 worker 回退和环境变量链路选择；即使启动环境残留 `FLASH_INPUT_PIPELINE=legacy`，也不会启用旧链路。UI 会记录固定的 multiprocess；零 worker 配置明确报错。评估和只读对比中的直接取批仅用于评估/数据一致性验证，不是训练回退。不会热切换已经运行的训练。
+使用 `openpi.training.flash_loader.PrefetchedBatches`：常驻 spawn CPU 进程数由 `num_workers` 控制（正式配方为 8），每 worker 预取 2 个小批任务，按原始 sample cursor 保序拼回全局 Batch。每 worker 最多保留 16 个视频解码器和 128 张缩放后图像；FFmpeg 单线程，加载进程不接触 GPU。窗口索引、视频时间对齐、图像缩放、Token、Normalization、历史和标签沿用原实现。FLASH（含所有独立选项组合与同数据 π05 对照）训练只使用多进程预读，要求 `num_workers>=1`；UI 和命令行都无需额外 export。已移除 legacy 训练分支、零 worker 回退和环境变量链路选择；即使启动环境残留 `FLASH_INPUT_PIPELINE=legacy`，也不会启用旧链路。UI 会记录固定的 multiprocess；零 worker 配置明确报错。评估和只读对比中的直接取批仅用于评估/数据一致性验证，不是训练回退。不会热切换已经运行的训练。
 
 只读基准入口：`JAX_PLATFORMS=cpu CUDA_VISIBLE_DEVICES= bash scripts/python.sh -m scripts.benchmark_flash_loader --output .cache/new_loader_benchmark.json --batch-size 256 --workers 8 --batches 3 --start-step 2800`。先比较相同窗口的新旧整批字节 Hash，再报告启动与后续批次耗时；并发训练会影响基准数值，不能直接当作端到端训练加速比。
 
@@ -352,38 +352,27 @@ normal 数据快捷按钮会识别并直接应用真实 LeRobot 成员目录；�
 
 2026-11-05 经用户明确授权停止旧任务于已记录 Step2791，从只读 Step2000 恢复新版输入链路。791 次已执行但未保存的更新单独登记为重算，目标仍为 Step8000；原完整日志归档，活动曲线保留到 Step2000 后接续。UI 新任务 `ea7b2cecabbf48a69404cc02640c5a02` 已实际恢复模型与 Adam 并运行到 Step2023；取样起点为 2000×256，下一更新为2001。稳态更新约 4.42 秒、取批等待 0.43 秒，短区间实测端到端 4.88 秒/步；与原任务相同 Step2001～2023 的 Loss、FM、Consistency、Gradient Norm 日志最大差0，不等于逐参数bitwise复现。结果见 `training_configs/experiments/tomato_sharpa/flash/validation/prefetch_resume_step2000_20261105.json`。
 
-## FLASH Delta / T3（不含 Train RTC）
+## FLASH 独立动作表示与 T3 选项（不含 Train RTC）
 
-`pi05-flash` 新增独立 F1–F4 实验；原 F0 Absolute FLASH 模型与统计路径不变。
+统一入口为 `training_configs.experiments.tomato_sharpa.flash.tomato_fr3_sharpa_flash_fullft_v1`。GUI 只保留一个 FLASH 训练入口及一个同数据 π0.5 对照入口，已删除 F1–F4 配方模块和分组选择；历史数据、统计、checkpoint 与验证记录不删除，不把它们当作新选项组合的统计。
 
-| 实验模块尾名 | 双臂 / 双手 | 时域 z-score | 系数相关扰动 |
-| --- | --- | --- | --- |
-| `tomato_fr3_sharpa_flash_f1_v1` | Delta / Absolute | 关闭 | 关闭 |
-| `tomato_fr3_sharpa_flash_f2_v1` | Delta / Absolute | 开启 | 关闭 |
-| `tomato_fr3_sharpa_flash_f3_v1` | Delta / Absolute | 关闭 | β=0.5 |
-| `tomato_fr3_sharpa_flash_f4_v1` | Delta / Absolute | 开启 | β=0.5 |
+在「03 训练参数」独立选择：
 
-Delta 是每个窗口所有历史与目标双臂关节减同一当前物理 state，不是帧间差分；重建后加回同一 state。时域统计覆盖目标 ticks -2..51，先归一化再拟合 K6；真实历史 -7..0 对齐原 FLASH history fit 的虚拟 ticks -1..6。双手始终使用全局 quantile。相关矩阵从训练集历史系数估计，维度 406×406；训练 source 加扰动，推理无高斯采样，保持 stride=1、NFE=1。此方法是 FLASH 系数空间适配，不宣称等价于标准 T3 的动作空间高斯先验。
+- **Absolute**：双臂和双手均为绝对关节目标；**Delta**：双臂目标减去当前实测关节状态，双手保持 Absolute。
+- **逐时间步归一化**：按 54 点时域对双臂做 z-score；双手保持全局 quantile。Absolute 与 Delta 均可开启或关闭。
+- **相关高斯噪声**：训练 source 系数的扰动采用相关高斯，GUI 开启默认 β=0.5；关闭采用原独立高斯。Absolute 与 Delta 均可开启或关闭，推理仍为确定性 NFE=1。
+- **三路 / 四路当前帧图像**和**单一 / 阶段 Prompt**与上述三项独立。
 
-每个实验均有独立 asset_id、实验名与 checkpoint；数据来源、英文 prompt 与 F0 一致，默认 normal480 七源 all_sources、batch512、8000 步、每2000步保存。all_sources 的评估是训练内监测。可明确选 source_holdout，统计仅使用训练源完整窗口；54点均值/方差遍历全部训练窗口，quantile 和历史系数相关性使用种子固定、最多20000个均匀无放回训练窗口。新资产包含原 FLASH 三份合同文件、norm_stats.json，以及 flash_t3.npz / flash_t3.json，并绑定模式、分割、归一化与摘要。不能复用原 T3 的50×58矩阵或旧 FLASH optimizer state，不能用旧 absolute checkpoint 跨语义 resume。
+动作表示 × 时域归一化 × 相关噪声共 8 种组合，均支持三路 / 四路和单一 / 阶段 Prompt。模型内部只在 Delta 模式减去当前 state，并在输出时加回；原始数据始终读取物理 Absolute，不在数据适配器重复做 Delta。关闭两个 T3 开关不会自动改变动作表示。54 点为目标 ticks -2..51，8 帧实测历史 -7..0 使用原 FLASH history fit 的虚拟 ticks -1..6，K=6、stride=1、RTC=0 不变。相关矩阵从所选动作表示和归一化后的训练历史系数估计，维度 406×406。
 
-```bash
-export MODULE=training_configs.experiments.tomato_sharpa.flash.tomato_fr3_sharpa_flash_f4_v1
-bash scripts/python.sh -m scripts.run_training "$MODULE" --dry-run
-bash scripts/python.sh -m scripts.compute_experiment_norm "$MODULE"
-bash scripts/python.sh -m scripts.run_training "$MODULE" --check
-# 核对实际 GPU、数据、统计与预算后启动；不联网时显式 offline，之后 wandb sync。
-CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 bash scripts/python.sh -m scripts.run_training "$MODULE" --wandb-mode online
-```
+未启用两项 T3 的 Absolute 使用原 FLASH 模型；其他组合使用带显式 `delta`、`timestamp`、`correlation_beta` 的扩展模型。Absolute 模式始终保留训练动作全量帧的 quantile，确保只打开相关噪声时不同时改变归一化；Delta 的 quantile 使用种子固定、最多 20000 个均匀无放回训练窗口。时域均值和方差覆盖全部训练合法窗口，分组独立验证时不拟合留出源。算法资产版本 `flash-action-t3-time-v2` 显式绑定动作表示、归一化和噪声，无法跨组合复用统计或恢复优化器；GUI 修改后自动生成新的实验名和独立统计目录。不能复用 main 的 50×58 T3 统计。
 
-UI 可选择原 FLASH 或命名 F1–F4 实验，在「03 训练参数 → FLASH 论文功能」自由勾选「逐时间步归一化」和「相关高斯噪声」：单选分别为 F2 / F3，两项同时为 F4。两项关闭时，来源 F0 恢复原 Absolute，来源 F1–F4 恢复仅 Delta（F1）。恢复来源参数会还原原选择。切换算法自动生成独立统计名称及新实验名，保存/重载保留实际模型类型和功能；不同算法拒绝复用同一 asset_id。普通 π0.5、同数据对照和自定义 β 不开放这两个控件。来源动作仍必须为 Absolute，不要在原数据适配器再减一次 state。物理推理必须提供未经归一化的8帧实测 history（最后一帧为当前 state），不得传入已归一化 state。RTC>0 显式拒绝。源码格式/注释变化不再单独阻断 FLASH resume；模型、算法资产、数据、随机种子、batch、优化器和调度合同仍必须一致。
-
-当前为软件适配及合成数据验证；尚未完成真实数据 FullFT、多卡 batch512 容量/吞吐、F0–F4 延迟对照及实机验证，不宣称获得质量或加速收益。
+默认仍为 normal480 七源、全部源参加训练、batch512、8000步、每2000步保存，评估属于训练内监测。GUI 选择并保存后无需额外命令行参数；CLI 可在配置中设置扩展模型的三个字段。新组合的软件检查不代表完整模型多卡显存、吞吐或实机验证完成。
 
 
 ### FLASH 的 Prompt 与三路 / 四路输入
 
-在训练页「03 训练参数」选择「单一整体 Prompt」或「多个阶段 Prompt」，以及三路 RGB 或增加 interaction 局部图的四路 RGB。适用于 F0–F4 和同数据 π0.5 对照；单一模式使用填写的完整英文指令，切换到阶段模式后保留该文本。阶段模式按当前帧从每个源目录的 `annotations/subtasks/coarse/episode_*.json`（旧目录为 `annotations/episode_*.json`）读取指令，缺少该 episode 的标注时读取其 `task_index` 对应的 `meta/tasks.jsonl`。标注在初始化时解析并校验连续覆盖，不在每步重复读盘；不是按未来目标帧选择 Prompt。
+在训练页「03 训练参数」选择「单一整体 Prompt」或「多个阶段 Prompt」，以及三路 RGB 或增加 interaction 局部图的四路 RGB。适用于 FLASH 所有选项组合和同数据 π0.5 对照；单一模式使用填写的完整英文指令，切换到阶段模式后保留该文本。阶段模式按当前帧从每个源目录的 `annotations/subtasks/coarse/episode_*.json`（旧目录为 `annotations/episode_*.json`）读取指令，缺少该 episode 的标注时读取其 `task_index` 对应的 `meta/tasks.jsonl`。标注在初始化时解析并校验连续覆盖，不在每步重复读盘；不是按未来目标帧选择 Prompt。
 
 三路为 cam0 主视角、cam2 左腕、cam1 右腕，四路增加 `observation.images.interaction`。FLASH 供数、进程缓存、模型输入规格、训练增强和推理均使用显式的 `image_keys`，局部图仅做颜色增强。存在 `observation.interaction_available` 时使用该可用性遮罩，否则按完整逐帧视频可用处理，不把定位质量 `interaction_valid` 误当作图像缺失。离线局部图可能使用未来标注，其结果仍为离线测试，不证明在线 ROI 或实机效果。
 
@@ -392,3 +381,5 @@ UI 可选择原 FLASH 或命名 F1–F4 实验，在「03 训练参数 → FLASH
 显存默认与 main 一致：`PREALLOCATE=true`、`MEM_FRACTION=0.90`，GUI 训练明确选择 CUDA，数据检查与加载 worker 使用 CPU。普通命令行初始化保留用户显式设置的显存环境值；GUI 启动使用统一固定值。预分配改变不代表四路大 batch 已完成显存容量或吞吐验收。
 
 2026-12-02 从指定 13 个目录各取一条完整 episode，共 27139 帧；104 份原始输入文件通过 SHA256 核对。单一 / 阶段 Prompt × 三路 / 四路共四种组合的直接读取、worker 缓存、多进程取批与恢复位置均逐项一致；真实阶段四路样本通过 CPU 缩小模型更新、保存 / 恢复和 50×58 动作输出检查。具体来源、统计摘要与测试边界见 [抽样验证记录](training_configs/experiments/tomato_sharpa/flash/validation/inputs_20261202.json)。没有启动正式训练，没有加载 main 训练权重，也未进行完整模型 GPU 或实机验收。
+
+2026-12-02 独立选项复核：在前述 13 条完整真实样本上完成全部 8 种动作表示 / T3 组合的统计与物理动作往返检查，最大往返误差约 1.2e-7 rad。Absolute / Delta 分别开启两项 T3、四路与阶段 Prompt 的真实样本通过 CPU 缩小模型更新及保存恢复；浏览器逐项核对 8 种最终配置，包含 Absolute + 两项 T3。结果见 [独立选项验证记录](training_configs/experiments/tomato_sharpa/flash/validation/independent_options_20261202.json)。该检查不等于完整模型 GPU 或正式训练完成。

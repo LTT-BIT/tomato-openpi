@@ -673,7 +673,7 @@ def test_collection_parent_reuses_members_and_rejects_unknown_parent(workspace, 
         editor.apply_overrides(config, {**values, "dataset_root": str(other)})
 
 
-@pytest.mark.parametrize("preset", ["flash_fullft", "flash_f4", "reference_fullft"])
+@pytest.mark.parametrize("preset", ["flash_fullft", "flash_options", "reference_fullft"])
 @pytest.mark.parametrize(
     ("workers", "override", "expected"),
     [(2, None, "multiprocess"), (2, "legacy", "multiprocess"), (2, "multiprocess", "multiprocess"), (0, None, None)],
@@ -685,7 +685,11 @@ def test_flash_ui_records_and_forwards_effective_input_pipeline(
         monkeypatch.delenv("FLASH_INPUT_PIPELINE", raising=False)
     else:
         monkeypatch.setenv("FLASH_INPUT_PIPELINE", override)
-    module = "training_configs.experiments.tomato_sharpa.flash.tomato_fr3_sharpa_" + preset + "_v1"
+    module = (
+        "training_configs.experiments.tomato_sharpa.flash.tomato_fr3_sharpa_"
+        + ("flash_fullft" if preset == "flash_options" else preset)
+        + "_v1"
+    )
     values = {
         **editor.defaults(module)["values"],
         "exp_name": "flash_loader_test",
@@ -693,6 +697,10 @@ def test_flash_ui_records_and_forwards_effective_input_pipeline(
         "fsdp_devices": 1,
         "num_workers": workers,
     }
+    if preset == "flash_options":
+        values.update(
+            action_semantics="delta", flash_timestamp=True, flash_correlation_beta=0.5, asset_id="flash_options"
+        )
     request = {**workspace, "baseline": module, "values": values}
     if expected is None:
         with pytest.raises(ValueError, match="num_workers >= 1"):

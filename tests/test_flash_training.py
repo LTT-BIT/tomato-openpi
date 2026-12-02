@@ -216,7 +216,7 @@ def test_ui_flash_enforces_standard_method():
     values = editor.defaults(module)["values"]
     assert not config.model.freeze_vlm
     assert editor.defaults(module)["protocol"]["flash"]
-    for delta in ({"action_semantics": "delta"}, {"rtc_max_delay": 10}, {"paper_trial": "t3", "asset_id": "different"}):
+    for delta in ({"rtc_max_delay": 10}, {"paper_trial": "t3", "asset_id": "different"}):
         with pytest.raises(ValueError, match="Absolute|不支持"):
             editor.apply_overrides(config, {**values, **delta})
 

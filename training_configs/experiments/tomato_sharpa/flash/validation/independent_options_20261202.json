@@ -1,0 +1,402 @@
+{
+  "date": "2026-12-02",
+  "source_manifest": "inputs_20261202.json",
+  "source_count": 13,
+  "frames": 27139,
+  "files_sha256_verified": 104,
+  "scope": "CPU sample statistics and codec checks; two actual-data reduced-network updates/checkpoint checks; no full model GPU test or formal training",
+  "checks": [
+    {
+      "action": "absolute",
+      "timestamp": false,
+      "beta": 0.0,
+      "views": 4,
+      "prompt_mode": "stage",
+      "config_name": "pi05_sharpa_flash_absolute_k6_s1_all480_fullft_v2_stage_rgb4",
+      "experiment_name": "sharpa_flash_absolute_k6_s1_all480_fullft_s42",
+      "normalization": "absolute_t0_b0",
+      "global_prompt": "Pick up a tomato truss with the right hand, then pick a cherry tomato with the left hand and place it in the left basket.",
+      "physical_trajectory_roundtrip_max_error": 0,
+      "preflight": {
+        "inputs": {
+          "prompt_mode": "stage",
+          "global_prompt": "Pick up a tomato truss with the right hand, then pick a cherry tomato with the left hand and place it in the left basket.",
+          "video_views": 4,
+          "image_keys": [
+            "base_0_rgb",
+            "left_wrist_0_rgb",
+            "right_wrist_0_rgb",
+            "interaction_0_rgb"
+          ]
+        },
+        "episodes": 13,
+        "frames": 27139,
+        "legal_windows": 26385,
+        "source_count": 13,
+        "data_policy": "all_sources",
+        "evaluation_scope": "training_data",
+        "training_action_semantics": "absolute",
+        "K": 6,
+        "stride": 1,
+        "manifest_sha256": "9367f700a3b625fb99b930e7e99b3fb84d9b4328bad4608e62410b96137d3302",
+        "normalization_sha256": "36f1f0c196fa0e778a7ce54a510c5b21226bc05a3c965ffa6949c3af02fde150",
+        "validation_sha256": "da24090001bca0ec284b233476cf14577ab8c2eb8f2a284f273f56ce2ef4f707",
+        "train_sources": 13,
+        "validation_sources": 0
+      }
+    },
+    {
+      "action": "absolute",
+      "timestamp": false,
+      "beta": 0.5,
+      "views": 4,
+      "prompt_mode": "stage",
+      "config_name": "pi05_sharpa_flash_absolute_k6_s1_all480_fullft_v2_absolute_t0_b0p5_stage_rgb4",
+      "experiment_name": "sharpa_flash_absolute_k6_s1_all480_fullft_s42",
+      "normalization": "absolute_t0_b0p5",
+      "global_prompt": "Pick up a tomato truss with the right hand, then pick a cherry tomato with the left hand and place it in the left basket.",
+      "physical_trajectory_roundtrip_max_error": 8.940696716308594e-08,
+      "preflight": {
+        "inputs": {
+          "prompt_mode": "stage",
+          "global_prompt": "Pick up a tomato truss with the right hand, then pick a cherry tomato with the left hand and place it in the left basket.",
+          "video_views": 4,
+          "image_keys": [
+            "base_0_rgb",
+            "left_wrist_0_rgb",
+            "right_wrist_0_rgb",
+            "interaction_0_rgb"
+          ]
+        },
+        "episodes": 13,
+        "frames": 27139,
+        "legal_windows": 26385,
+        "source_count": 13,
+        "data_policy": "all_sources",
+        "evaluation_scope": "training_data",
+        "training_action_semantics": "absolute",
+        "K": 6,
+        "stride": 1,
+        "manifest_sha256": "9367f700a3b625fb99b930e7e99b3fb84d9b4328bad4608e62410b96137d3302",
+        "normalization_sha256": "36f1f0c196fa0e778a7ce54a510c5b21226bc05a3c965ffa6949c3af02fde150",
+        "validation_sha256": "da24090001bca0ec284b233476cf14577ab8c2eb8f2a284f273f56ce2ef4f707",
+        "train_sources": 13,
+        "validation_sources": 0,
+        "delta": false,
+        "t3_version": "flash-action-t3-time-v2",
+        "timestamp": false,
+        "correlation_beta": 0.5,
+        "t3_sha256": "bcf7a70baacf26e5698aea373f467123ad4b2c662ffc7b103ec285cb4f0d2837"
+      }
+    },
+    {
+      "action": "absolute",
+      "timestamp": true,
+      "beta": 0.0,
+      "views": 4,
+      "prompt_mode": "stage",
+      "config_name": "pi05_sharpa_flash_absolute_k6_s1_all480_fullft_v2_absolute_t1_b0_stage_rgb4",
+      "experiment_name": "sharpa_flash_absolute_k6_s1_all480_fullft_s42",
+      "normalization": "absolute_t1_b0",
+      "global_prompt": "Pick up a tomato truss with the right hand, then pick a cherry tomato with the left hand and place it in the left basket.",
+      "physical_trajectory_roundtrip_max_error": 1.1920928955078125e-07,
+      "preflight": {
+        "inputs": {
+          "prompt_mode": "stage",
+          "global_prompt": "Pick up a tomato truss with the right hand, then pick a cherry tomato with the left hand and place it in the left basket.",
+          "video_views": 4,
+          "image_keys": [
+            "base_0_rgb",
+            "left_wrist_0_rgb",
+            "right_wrist_0_rgb",
+            "interaction_0_rgb"
+          ]
+        },
+        "episodes": 13,
+        "frames": 27139,
+        "legal_windows": 26385,
+        "source_count": 13,
+        "data_policy": "all_sources",
+        "evaluation_scope": "training_data",
+        "training_action_semantics": "absolute",
+        "K": 6,
+        "stride": 1,
+        "manifest_sha256": "9367f700a3b625fb99b930e7e99b3fb84d9b4328bad4608e62410b96137d3302",
+        "normalization_sha256": "36f1f0c196fa0e778a7ce54a510c5b21226bc05a3c965ffa6949c3af02fde150",
+        "validation_sha256": "da24090001bca0ec284b233476cf14577ab8c2eb8f2a284f273f56ce2ef4f707",
+        "train_sources": 13,
+        "validation_sources": 0,
+        "delta": false,
+        "t3_version": "flash-action-t3-time-v2",
+        "timestamp": true,
+        "correlation_beta": 0.0,
+        "t3_sha256": "717441c50f553e7555c0ac3034f6af9ba1d9f402fed93f20fde7329503f15a17"
+      }
+    },
+    {
+      "action": "absolute",
+      "timestamp": true,
+      "beta": 0.5,
+      "views": 4,
+      "prompt_mode": "stage",
+      "config_name": "pi05_sharpa_flash_absolute_k6_s1_all480_fullft_v2_absolute_t1_b0p5_stage_rgb4",
+      "experiment_name": "sharpa_flash_absolute_k6_s1_all480_fullft_s42",
+      "normalization": "absolute_t1_b0p5",
+      "global_prompt": "Pick up a tomato truss with the right hand, then pick a cherry tomato with the left hand and place it in the left basket.",
+      "physical_trajectory_roundtrip_max_error": 1.1920928955078125e-07,
+      "preflight": {
+        "inputs": {
+          "prompt_mode": "stage",
+          "global_prompt": "Pick up a tomato truss with the right hand, then pick a cherry tomato with the left hand and place it in the left basket.",
+          "video_views": 4,
+          "image_keys": [
+            "base_0_rgb",
+            "left_wrist_0_rgb",
+            "right_wrist_0_rgb",
+            "interaction_0_rgb"
+          ]
+        },
+        "episodes": 13,
+        "frames": 27139,
+        "legal_windows": 26385,
+        "source_count": 13,
+        "data_policy": "all_sources",
+        "evaluation_scope": "training_data",
+        "training_action_semantics": "absolute",
+        "K": 6,
+        "stride": 1,
+        "manifest_sha256": "9367f700a3b625fb99b930e7e99b3fb84d9b4328bad4608e62410b96137d3302",
+        "normalization_sha256": "36f1f0c196fa0e778a7ce54a510c5b21226bc05a3c965ffa6949c3af02fde150",
+        "validation_sha256": "da24090001bca0ec284b233476cf14577ab8c2eb8f2a284f273f56ce2ef4f707",
+        "train_sources": 13,
+        "validation_sources": 0,
+        "delta": false,
+        "t3_version": "flash-action-t3-time-v2",
+        "timestamp": true,
+        "correlation_beta": 0.5,
+        "t3_sha256": "372d870dccc559f61b23c8c06dbac07b55249a78a6f7649ffd81c62de28d06ed"
+      }
+    },
+    {
+      "action": "delta",
+      "timestamp": false,
+      "beta": 0.0,
+      "views": 4,
+      "prompt_mode": "stage",
+      "config_name": "pi05_sharpa_flash_absolute_k6_s1_all480_fullft_v2_delta_t0_b0_stage_rgb4",
+      "experiment_name": "sharpa_flash_absolute_k6_s1_all480_fullft_s42",
+      "normalization": "delta_t0_b0",
+      "global_prompt": "Pick up a tomato truss with the right hand, then pick a cherry tomato with the left hand and place it in the left basket.",
+      "physical_trajectory_roundtrip_max_error": 8.940696716308594e-08,
+      "preflight": {
+        "inputs": {
+          "prompt_mode": "stage",
+          "global_prompt": "Pick up a tomato truss with the right hand, then pick a cherry tomato with the left hand and place it in the left basket.",
+          "video_views": 4,
+          "image_keys": [
+            "base_0_rgb",
+            "left_wrist_0_rgb",
+            "right_wrist_0_rgb",
+            "interaction_0_rgb"
+          ]
+        },
+        "episodes": 13,
+        "frames": 27139,
+        "legal_windows": 26385,
+        "source_count": 13,
+        "data_policy": "all_sources",
+        "evaluation_scope": "training_data",
+        "training_action_semantics": "delta_arms_absolute_hands",
+        "K": 6,
+        "stride": 1,
+        "manifest_sha256": "9367f700a3b625fb99b930e7e99b3fb84d9b4328bad4608e62410b96137d3302",
+        "normalization_sha256": "36f1f0c196fa0e778a7ce54a510c5b21226bc05a3c965ffa6949c3af02fde150",
+        "validation_sha256": "da24090001bca0ec284b233476cf14577ab8c2eb8f2a284f273f56ce2ef4f707",
+        "train_sources": 13,
+        "validation_sources": 0,
+        "delta": true,
+        "t3_version": "flash-action-t3-time-v2",
+        "timestamp": false,
+        "correlation_beta": 0.0,
+        "t3_sha256": "20149458b1ac16626c9142c97acba5831bfed49c6447f3d092f1de842fd20c42"
+      }
+    },
+    {
+      "action": "delta",
+      "timestamp": false,
+      "beta": 0.5,
+      "views": 4,
+      "prompt_mode": "stage",
+      "config_name": "pi05_sharpa_flash_absolute_k6_s1_all480_fullft_v2_delta_t0_b0p5_stage_rgb4",
+      "experiment_name": "sharpa_flash_absolute_k6_s1_all480_fullft_s42",
+      "normalization": "delta_t0_b0p5",
+      "global_prompt": "Pick up a tomato truss with the right hand, then pick a cherry tomato with the left hand and place it in the left basket.",
+      "physical_trajectory_roundtrip_max_error": 8.940696716308594e-08,
+      "preflight": {
+        "inputs": {
+          "prompt_mode": "stage",
+          "global_prompt": "Pick up a tomato truss with the right hand, then pick a cherry tomato with the left hand and place it in the left basket.",
+          "video_views": 4,
+          "image_keys": [
+            "base_0_rgb",
+            "left_wrist_0_rgb",
+            "right_wrist_0_rgb",
+            "interaction_0_rgb"
+          ]
+        },
+        "episodes": 13,
+        "frames": 27139,
+        "legal_windows": 26385,
+        "source_count": 13,
+        "data_policy": "all_sources",
+        "evaluation_scope": "training_data",
+        "training_action_semantics": "delta_arms_absolute_hands",
+        "K": 6,
+        "stride": 1,
+        "manifest_sha256": "9367f700a3b625fb99b930e7e99b3fb84d9b4328bad4608e62410b96137d3302",
+        "normalization_sha256": "36f1f0c196fa0e778a7ce54a510c5b21226bc05a3c965ffa6949c3af02fde150",
+        "validation_sha256": "da24090001bca0ec284b233476cf14577ab8c2eb8f2a284f273f56ce2ef4f707",
+        "train_sources": 13,
+        "validation_sources": 0,
+        "delta": true,
+        "t3_version": "flash-action-t3-time-v2",
+        "timestamp": false,
+        "correlation_beta": 0.5,
+        "t3_sha256": "d9b50d5be42dea3a9d9336689a8a713b6429287e6aa1a9a5e3bb4b50b4c5268d"
+      }
+    },
+    {
+      "action": "delta",
+      "timestamp": true,
+      "beta": 0.0,
+      "views": 4,
+      "prompt_mode": "stage",
+      "config_name": "pi05_sharpa_flash_absolute_k6_s1_all480_fullft_v2_delta_t1_b0_stage_rgb4",
+      "experiment_name": "sharpa_flash_absolute_k6_s1_all480_fullft_s42",
+      "normalization": "delta_t1_b0",
+      "global_prompt": "Pick up a tomato truss with the right hand, then pick a cherry tomato with the left hand and place it in the left basket.",
+      "physical_trajectory_roundtrip_max_error": 8.940696716308594e-08,
+      "preflight": {
+        "inputs": {
+          "prompt_mode": "stage",
+          "global_prompt": "Pick up a tomato truss with the right hand, then pick a cherry tomato with the left hand and place it in the left basket.",
+          "video_views": 4,
+          "image_keys": [
+            "base_0_rgb",
+            "left_wrist_0_rgb",
+            "right_wrist_0_rgb",
+            "interaction_0_rgb"
+          ]
+        },
+        "episodes": 13,
+        "frames": 27139,
+        "legal_windows": 26385,
+        "source_count": 13,
+        "data_policy": "all_sources",
+        "evaluation_scope": "training_data",
+        "training_action_semantics": "delta_arms_absolute_hands",
+        "K": 6,
+        "stride": 1,
+        "manifest_sha256": "9367f700a3b625fb99b930e7e99b3fb84d9b4328bad4608e62410b96137d3302",
+        "normalization_sha256": "36f1f0c196fa0e778a7ce54a510c5b21226bc05a3c965ffa6949c3af02fde150",
+        "validation_sha256": "da24090001bca0ec284b233476cf14577ab8c2eb8f2a284f273f56ce2ef4f707",
+        "train_sources": 13,
+        "validation_sources": 0,
+        "delta": true,
+        "t3_version": "flash-action-t3-time-v2",
+        "timestamp": true,
+        "correlation_beta": 0.0,
+        "t3_sha256": "20149458b1ac16626c9142c97acba5831bfed49c6447f3d092f1de842fd20c42"
+      }
+    },
+    {
+      "action": "delta",
+      "timestamp": true,
+      "beta": 0.5,
+      "views": 4,
+      "prompt_mode": "stage",
+      "config_name": "pi05_sharpa_flash_absolute_k6_s1_all480_fullft_v2_delta_t1_b0p5_stage_rgb4",
+      "experiment_name": "sharpa_flash_absolute_k6_s1_all480_fullft_s42",
+      "normalization": "delta_t1_b0p5",
+      "global_prompt": "Pick up a tomato truss with the right hand, then pick a cherry tomato with the left hand and place it in the left basket.",
+      "physical_trajectory_roundtrip_max_error": 8.940696716308594e-08,
+      "preflight": {
+        "inputs": {
+          "prompt_mode": "stage",
+          "global_prompt": "Pick up a tomato truss with the right hand, then pick a cherry tomato with the left hand and place it in the left basket.",
+          "video_views": 4,
+          "image_keys": [
+            "base_0_rgb",
+            "left_wrist_0_rgb",
+            "right_wrist_0_rgb",
+            "interaction_0_rgb"
+          ]
+        },
+        "episodes": 13,
+        "frames": 27139,
+        "legal_windows": 26385,
+        "source_count": 13,
+        "data_policy": "all_sources",
+        "evaluation_scope": "training_data",
+        "training_action_semantics": "delta_arms_absolute_hands",
+        "K": 6,
+        "stride": 1,
+        "manifest_sha256": "9367f700a3b625fb99b930e7e99b3fb84d9b4328bad4608e62410b96137d3302",
+        "normalization_sha256": "36f1f0c196fa0e778a7ce54a510c5b21226bc05a3c965ffa6949c3af02fde150",
+        "validation_sha256": "da24090001bca0ec284b233476cf14577ab8c2eb8f2a284f273f56ce2ef4f707",
+        "train_sources": 13,
+        "validation_sources": 0,
+        "delta": true,
+        "t3_version": "flash-action-t3-time-v2",
+        "timestamp": true,
+        "correlation_beta": 0.5,
+        "t3_sha256": "f62082ffcd470d8e41c5bdff9c5c1ce0b2215bcdea9a971d89fd6af669ec3926"
+      }
+    }
+  ],
+  "actual_data_updates": [
+    {
+      "action": "absolute",
+      "time": true,
+      "beta": 0.5,
+      "views": 4,
+      "prompt_mode": "stage",
+      "network": "width32/depth1/SigLIP patches112; token IDs modulo128; no pretrained weights",
+      "loss": 5.965991020202637,
+      "finite": true,
+      "checkpoint_next_update": "exactly equal for all state leaves",
+      "output_shape": [
+        1,
+        50,
+        58
+      ]
+    },
+    {
+      "action": "delta",
+      "time": true,
+      "beta": 0.5,
+      "views": 4,
+      "prompt_mode": "stage",
+      "network": "width32/depth1/SigLIP patches112; token IDs modulo128; no pretrained weights",
+      "loss": 8.485098838806152,
+      "finite": true,
+      "checkpoint_next_update": "exactly equal for all state leaves",
+      "output_shape": [
+        1,
+        50,
+        58
+      ]
+    }
+  ],
+  "software_verification": {
+    "flash_ui_and_model_tests_passed": 222,
+    "other_regression_tests_passed": 232,
+    "manual_tests_deselected": 1,
+    "ruff_check_and_format": "passed",
+    "node_syntax_check": "passed",
+    "wheel_build": "passed",
+    "browser_final_config_combinations_verified": 8,
+    "configuration_combinations_action_time_noise_views_prompt": 32,
+    "formal_training_started": false
+  }
+}

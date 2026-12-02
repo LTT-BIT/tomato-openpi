@@ -1,4 +1,4 @@
-"""Opt-in FLASH Delta/time-domain T3; deterministic history-anchored inference."""
+"""Opt-in FLASH Absolute/Delta and time-domain T3; deterministic history-anchored inference."""
 
 import dataclasses
 
@@ -14,6 +14,7 @@ from openpi.shared.flash_delta_t3 import encode
 
 @dataclasses.dataclass(frozen=True)
 class Pi0FlashDeltaT3Config(Pi0FlashConfig):
+    delta: bool = True
     timestamp: bool = True
     correlation_beta: float = 0.5
     t3_assets: str = ""
@@ -21,7 +22,9 @@ class Pi0FlashDeltaT3Config(Pi0FlashConfig):
 
     def __post_init__(self):
         super().__post_init__()
-        if not 0 <= self.correlation_beta < 1 or self.freeze_vlm:
+        if type(self.delta) is not bool or type(self.timestamp) is not bool:
+            raise ValueError("FLASH delta/timestamp must be booleans")
+        if isinstance(self.correlation_beta, bool) or not 0 <= self.correlation_beta < 1 or self.freeze_vlm:
             raise ValueError("Delta/T3 requires FullFT and beta in [0,1)")
 
     def create(self, rng):
@@ -34,6 +37,7 @@ class Pi0FlashDeltaT3(Pi0Flash):
 
         arrays = load(config)
         super().__init__(config, rngs)
+        self.delta = config.delta
         self.timestamp = config.timestamp
         self.beta = config.correlation_beta
         for name, value in arrays.items():
@@ -48,6 +52,7 @@ class Pi0FlashDeltaT3(Pi0Flash):
             self.t3_low.value,
             self.t3_high.value,
             timestamp=self.timestamp,
+            delta=self.delta,
         )
 
     def normalize(self, values):

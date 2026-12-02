@@ -11,6 +11,7 @@ import tempfile
 import numpy as np
 
 from openpi.models.pi0_flash import Pi0FlashConfig
+from openpi.shared import normalize
 from openpi.shared.flash_delta_t3 import MASK
 from openpi.shared.flash_delta_t3 import VERSION
 from openpi.shared.flash_delta_t3 import correlation
@@ -41,6 +42,7 @@ def load(model):
     meta = json.loads((directory / "flash_t3.json").read_text())
     expected = {
         "version": VERSION,
+        "delta": model.delta,
         "timestamp": model.timestamp,
         "beta": model.correlation_beta,
         "history_grid": list(range(-1, 7)),
@@ -89,7 +91,8 @@ def preflight(config, *, require_norm=True):
     if require_norm:
         load(config.model if config.model.t3_sha256 else bind(config).model)
     report.update(
-        training_action_semantics="delta_arms_absolute_hands",
+        training_action_semantics="delta_arms_absolute_hands" if config.model.delta else "absolute",
+        delta=config.model.delta,
         t3_version=VERSION,
         timestamp=config.model.timestamp,
         correlation_beta=config.model.correlation_beta,
@@ -128,7 +131,9 @@ def prepare(config, *, batch_size=256):
             for offset in range(0, record["rows"] - 58, batch_size):
                 ticks = np.arange(offset, min(offset + batch_size, record["rows"] - 58)) + 7
                 anchors = states[ticks]
-                target = actions[ticks[:, None] + np.arange(-2, 52)] - np.where(MASK, anchors[:, None, :], 0)
+                target = actions[ticks[:, None] + np.arange(-2, 52)]
+                if config.model.delta:
+                    target = target - np.where(MASK, anchors[:, None, :], 0)
                 sums += target.sum(0, dtype=np.float64)
                 squares += np.square(target.astype(np.float64)).sum(0)
                 count += len(ticks)
@@ -139,7 +144,12 @@ def prepare(config, *, batch_size=256):
                 cursor += len(ticks)
         mean = sums / count
         std = np.sqrt(np.maximum(squares / count - mean**2, 0))
-        low, high = np.quantile(np.asarray(samples), [0.01, 0.99], axis=(0, 1))
+        if config.model.delta:
+            low, high = np.quantile(np.asarray(samples), [0.01, 0.99], axis=(0, 1))
+        else:
+            # Toggling correlated noise alone preserves standard Absolute normalization.
+            stat = normalize.load(staging)["actions"]
+            low, high = stat.q01, stat.q99
         poly = FlashPolynomial(history_reg_lambda=config.model.history_reg_lambda)
         coeff = []
         for offset in range(0, len(histories), batch_size):
@@ -147,7 +157,16 @@ def prepare(config, *, batch_size=256):
             history = np.asarray([h for h, a in group])
             anchor = np.asarray([a for h, a in group])
             encoded = np.asarray(
-                encode(history, anchor, mean[1:9], std[1:9], low, high, timestamp=config.model.timestamp)
+                encode(
+                    history,
+                    anchor,
+                    mean[1:9],
+                    std[1:9],
+                    low,
+                    high,
+                    timestamp=config.model.timestamp,
+                    delta=config.model.delta,
+                )
             )
             coeff.append(np.asarray(poly.fit_history(encoded)).reshape(-1, 406))
         chol = correlation(np.concatenate(coeff), config.model.correlation_beta)
@@ -161,6 +180,7 @@ def prepare(config, *, batch_size=256):
         )
         meta = {
             "version": VERSION,
+            "delta": config.model.delta,
             "timestamp": config.model.timestamp,
             "beta": config.model.correlation_beta,
             "history_grid": list(range(-1, 7)),
@@ -169,7 +189,7 @@ def prepare(config, *, batch_size=256):
             "history_reg_lambda": config.model.history_reg_lambda,
             "training_windows": count,
             "correlation_windows": len(histories),
-            "quantile_scope": "uniform_training_windows_max20000",
+            "quantile_scope": "uniform_training_windows_max20000" if config.model.delta else "all_train_action_frames",
             "sha256": sha(staging / "flash_t3.npz"),
             "normalization_sha256": sha(staging / "norm_stats.json"),
             "seal_sha256": sha(staging / "flash_seal.json"),

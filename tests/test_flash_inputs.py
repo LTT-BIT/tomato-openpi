@@ -21,7 +21,7 @@ from training_configs import common
 PREFIX = "training_configs.experiments.tomato_sharpa.flash."
 
 
-@pytest.mark.parametrize("trial", ["fullft", "f1", "f2", "f3", "f4", "reference_fullft"])
+@pytest.mark.parametrize("trial", ["fullft", "reference_fullft"])
 @pytest.mark.parametrize("mode", ["stage", "global"])
 @pytest.mark.parametrize("views", [3, 4])
 def test_ui_inputs_snapshot_and_isolation(trial, mode, views, tmp_path):

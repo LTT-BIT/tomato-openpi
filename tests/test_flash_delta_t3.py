@@ -30,17 +30,21 @@ def prepared(tmp_path):
     return bind(config)
 
 
+@pytest.mark.parametrize("delta", [False, True])
 @pytest.mark.parametrize("timestamp", [False, True])
-def test_roundtrip_and_hands(timestamp):
+def test_roundtrip_and_hands(timestamp, delta):
     rng = np.random.default_rng(3)
     x = jnp.asarray(rng.normal(size=(2, 54, 58)), jnp.float32)
     anchor = jnp.asarray(rng.normal(size=(2, 58)), jnp.float32)
     mean = jnp.asarray(rng.normal(size=(54, 58)), jnp.float32)
     std = jnp.ones((54, 58)) * 2
     low, high = jnp.full(58, -2.0), jnp.full(58, 2.0)
-    z = encode(x, anchor, mean, std, low, high, timestamp=timestamp)
-    result = decode(z, anchor, mean, std, low, high, timestamp=timestamp)
+    z = encode(x, anchor, mean, std, low, high, timestamp=timestamp, delta=delta)
+    result = decode(z, anchor, mean, std, low, high, timestamp=timestamp, delta=delta)
     np.testing.assert_allclose(result, x, atol=1e-6)
+    if not delta:
+        other = encode(x, anchor + 100, mean, std, low, high, timestamp=timestamp, delta=False)
+        np.testing.assert_array_equal(z, other)
     np.testing.assert_array_equal(z[..., 7:29], ((x - low) / (high - low + 1e-6) * 2 - 1)[..., 7:29])
 
 
@@ -59,6 +63,8 @@ def test_assets_train_only_and_bound(prepared):
     assert meta["training_windows"] == report["legal_windows"] * 2 // 3
     with pytest.raises(ValueError, match="digest"):
         load(replace(prepared.model, correlation_beta=0.0))
+    with pytest.raises(ValueError, match="digest"):
+        load(replace(prepared.model, delta=False))
     with pytest.raises(ValueError, match="RTC"):
         replace(prepared.model, rtc_max_delay=1)
     x = np.random.default_rng(4).normal(size=(100, 406))
@@ -88,9 +94,32 @@ def nnx_params(model):
     return nnx.state(model, nnx.Param).flat_state()
 
 
-def test_fullft_resume_and_nonfinite(prepared, monkeypatch, tmp_path):
-    fullft_check(prepared, monkeypatch, tmp_path, reference=False)
-    assert list((tmp_path / "checkpoint").rglob("flash_t3.npz"))
+@pytest.mark.parametrize("action", ["absolute", "delta"])
+@pytest.mark.parametrize("timestamp", [False, True])
+@pytest.mark.parametrize("beta", [0.0, 0.5])
+def test_fullft_resume_and_nonfinite(prepared, monkeypatch, tmp_path, action, timestamp, beta):
+    from openpi.training.flash_delta_t3_ui import configure
+
+    config = configure(
+        prepared,
+        action_semantics=action,
+        flash_timestamp=timestamp,
+        flash_correlation_beta=beta,
+        asset_id="combination",
+    )
+    config = replace(config, data=replace(config.data, assets=replace(config.data.assets, asset_id="combination")))
+    native.prepare(config)
+    config = native.bind_stats(config)
+    fullft_check(config, monkeypatch, tmp_path, reference=False)
+    if hasattr(config.model, "t3_assets"):
+        assert list((tmp_path / "checkpoint").rglob("flash_t3.npz"))
+        if action == "absolute":
+            from openpi.shared import normalize
+
+            arrays = load(config.model)
+            stat = normalize.load(native.asset_directory(config))["actions"]
+            np.testing.assert_allclose(arrays["low"], stat.q01, rtol=1e-6)
+            np.testing.assert_allclose(arrays["high"], stat.q99, rtol=1e-6)
 
 
 def test_validation_changes_do_not_fit_statistics(prepared):
@@ -111,23 +140,6 @@ def test_validation_changes_do_not_fit_statistics(prepared):
     current = load(bind(other).model)
     for key in original:
         np.testing.assert_array_equal(original[key], current[key])
-
-
-def test_each_experiment_has_independent_identity_and_ui_roundtrip():
-    from scripts import training_ui_config as editor
-    from training_configs.experiments.tomato_sharpa.flash.delta_t3 import build
-
-    identities = set()
-    for trial in ("f1", "f2", "f3", "f4"):
-        config = build(trial)
-        identities.add(config.data.assets.asset_id)
-        result = editor.apply_overrides(config, editor.config_values(config))
-        assert result.model.timestamp == config.model.timestamp
-        assert result.model.correlation_beta == config.model.correlation_beta
-        assert result.policy_metadata["training_action_semantics"] == "delta_arms_absolute_hands"
-        assert result.model.rtc_max_delay == 0
-        assert config.num_train_steps == 8000
-    assert len(identities) == 4
 
 
 def test_beta_zero_keeps_flash_random_stream_and_loss():
