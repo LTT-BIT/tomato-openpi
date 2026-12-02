@@ -29,7 +29,11 @@ def base(config):
     return replace(
         config,
         model=Pi0FlashConfig(**{f.name: getattr(config.model, f.name) for f in fields(Pi0FlashConfig)}),
-        policy_metadata={**config.policy_metadata, "_flash_t3_base_view": True},
+        policy_metadata={
+            **config.policy_metadata,
+            "_flash_t3_base_view": True,
+            "_native_predictor": native.prediction_identity(config),
+        },
     )
 
 

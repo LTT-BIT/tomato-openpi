@@ -70,6 +70,9 @@ class Pi0FlashConfig(Pi0Config):
 class Pi0Flash(Pi0):
     def __init__(self, config: Pi0FlashConfig, rngs: nnx.Rngs):
         super().__init__(config, rngs)
+        self.setup_flash(config)
+
+    def setup_flash(self, config):
         self.freeze_vlm = config.freeze_vlm
         self.polynomial = FlashPolynomial(history_reg_lambda=config.history_reg_lambda)
         self.coefficient_tokens = config.poly_degree + 1

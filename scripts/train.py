@@ -203,6 +203,10 @@ def local_camera_views(images: dict[str, at.Array], *, max_images: int = 5) -> l
 
 
 def main(config: _config.TrainConfig):
+    from openpi.models.pi0_flash_mamba import HybridConfig
+
+    if isinstance(config.model, HybridConfig):
+        raise ValueError("Use scripts.run_training with the native FLASH/pi05 window entry for HybridConfig")
     init_logging()
     logging.info(f"Running on: {platform.node()}")
 

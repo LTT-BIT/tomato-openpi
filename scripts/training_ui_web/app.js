@@ -11,7 +11,7 @@ const statusNames = {queued:'等待中', running:'运行中', completed:'训练�
 const definitions = {
   identity: [['owner','配置负责人','text'],['exp_name','实验名称','text']],
   data: [['dataset_root','数据集目录（每行一个，可先添加父目录再识别）','paths'],['repo_id','数据集 repo_id','text'],['dataset_version','数据版本','text'],['sources','数据来源（每行一项）','lines'],['assets_dir','归一化统计父目录','path'],['asset_id','统计名称 asset_id','text']],
-  train: [['prompt_mode','Prompt 选择','prompt-mode'],['global_prompt','整体英文 Prompt（切回单一模式时保留）','text'],['video_views','图像输入','video-views'],['action_semantics','动作表示','action-semantics'],['batch_size','全局 batch size','int'],['num_train_steps','训练步数','int'],['peak_lr','峰值学习率','float'],['decay_lr','末尾学习率','float'],['warmup_steps','Warmup 步数','int'],['decay_steps','学习率衰减步数','int'],['num_workers','数据 workers','int'],['fsdp_devices','FSDP 分片数','int'],['action_horizon','动作 horizon','int'],['rtc_max_delay','Train RTC 最大延迟（动作步，0=关闭）','int']],
+  train: [['network_architecture','动作专家网络','network-architecture'],['output_format','模型预测格式','output-format'],['prompt_mode','Prompt 选择','prompt-mode'],['global_prompt','整体英文 Prompt（切回单一模式时保留）','text'],['video_views','图像输入','video-views'],['action_semantics','动作表示','action-semantics'],['batch_size','全局 batch size','int'],['num_train_steps','训练步数','int'],['peak_lr','峰值学习率','float'],['decay_lr','末尾学习率','float'],['warmup_steps','Warmup 步数','int'],['decay_steps','学习率衰减步数','int'],['num_workers','数据 workers','int'],['fsdp_devices','FSDP 分片数','int'],['action_horizon','动作 horizon','int'],['rtc_max_delay','Train RTC 最大延迟（动作步，0=关闭）','int']],
   advanced: [['log_interval','日志间隔','int'],['save_interval','权重保存间隔','int'],['keep_period','长期保留间隔（空=关闭）','optional-int'],['seed','总 seed','int'],['model_seed','模型 seed','int'],['data_seed','采样 seed','int'],['augmentation_seed','增强 seed','int'],['weight_decay','Weight decay','float'],['clip_gradient_norm','梯度裁剪','float'],['save_before_step','分阶段保存切换步数','int'],['save_steps_before','切换前保存步数（逗号分隔）','ints'],['save_interval_after','切换后保存间隔','int']],
   runtime: [['weight_path','基础权重 params 路径 / URL','path'],['project_name','W&B 项目','text'],['stats_batch_size','统计计算 batch size','int']],
 };
@@ -38,7 +38,11 @@ function updatePath(){
 function independentStats(){const suffix=fields.get('action_semantics').input.value==='delta'?'_delta':'';fields.get('asset_id').input.value='ui_'+fields.get('owner').input.value+'_'+fields.get('exp_name').input.value+suffix;fields.get('asset_id').input.dispatchEvent(new Event('input'));}
 function addField(container, definition, value, original) {
   const [key,label,type]=definition; const wrapper=node('label',label,(['path','paths','lines'].includes(type))?'full':'');
-  const input=document.createElement(['lines','paths'].includes(type)?'textarea':['action-semantics','prompt-mode','video-views'].includes(type)?'select':'input');input.id='field-'+key;input.name=key;
+  const input=document.createElement(['lines','paths'].includes(type)?'textarea':['action-semantics','prompt-mode','video-views','network-architecture','output-format'].includes(type)?'select':'input');input.id='field-'+key;input.name=key;
+  if(type==='network-architecture'||type==='output-format'){
+    const options=type==='network-architecture'?[['transformer','Transformer'],['mamba','Mamba-3（JAX）']]:[['flash','FLASH：7个系数重建50步动作'],['pi05','π0.5：直接预测50步动作']];
+    for(const [mode,text] of options){const option=node('option',text);option.value=mode;input.append(option);}
+  }
   if(type==='prompt-mode'||type==='video-views'){
     const options=type==='prompt-mode'?[['global','单一整体 Prompt'],['stage','多个阶段 Prompt（缺标注时用 task）']]:[[3,'三路：主视角与双腕'],[4,'四路：增加 interaction 局部图']];
     for(const [mode,text] of options){const option=node('option',text);option.value=mode;input.append(option);}
@@ -60,6 +64,13 @@ function addField(container, definition, value, original) {
   input.addEventListener('input',()=>{input.classList.toggle('changed',original!==undefined&&input.value!==(Array.isArray(original)?original.join(type==='lines'?'\n':', '):String(original??'')));updatePath();});
   if(key==='dataset_root')input.addEventListener('input',()=>{$('groups-result').textContent='数据目录已变更，请重新读取或核对分组编号。';});
   if(key==='action_horizon'){input.addEventListener('change',()=>{if(Number(input.value)!==initial.action_horizon)independentStats();});}
+  if(key==='network_architecture'||key==='output_format')input.addEventListener('change',()=>{
+    if(fields.get('output_format').input.value==='pi05'&&(flashTimestamp||flashBeta)){
+      flashTimestamp=false;flashBeta=0;$('flash-timestamp').checked=false;$('flash-correlated').checked=false;
+      notice('π0.5动作输出使用普通全局归一化和动作空间高斯，已关闭FLASH专属T3；三四路、Prompt和动作表示均可独立选择。');
+    }
+    changeFlashFeatures();
+  });
   if(key==='action_semantics')input.addEventListener('change',()=>{
     const old=input.dataset.previous||initial.action_semantics, name=fields.get('exp_name').input;
     if(name.value.includes('_'+old+'_'))name.value=name.value.replace('_'+old+'_','_'+input.value+'_');
@@ -83,7 +94,7 @@ function fillForm(result) {
   initial=result.values;flashTimestamp=initial.flash_timestamp??false;flashBeta=initial.flash_correlation_beta??0;sourceHash=result.source_sha256;protocol=result.protocol;fields.clear();
   for(const [section,defs] of Object.entries(definitions)){
     const container=$(section+'-fields');container.replaceChildren();
-    for(const definition of defs){const key=definition[0];if((section==='advanced'||['prompt_mode','video_views','global_prompt'].includes(key))&&!(key in initial))continue;let value=initial[key];if(key==='dataset_root')value=(initial.dataset_roots||[initial.dataset_root]).join('\n');if(key==='owner')value=result.owner;if(key==='exp_name')value=result.suggested_exp_name;if(key==='stats_batch_size')value=512;addField(container,definition,value,initial[key]);if(key==='action_semantics')container.append(featurePanel);}
+    for(const definition of defs){const key=definition[0];if((section==='advanced'||['network_architecture','output_format','prompt_mode','video_views','global_prompt'].includes(key))&&!(key in initial))continue;let value=initial[key];if(key==='dataset_root')value=(initial.dataset_roots||[initial.dataset_root]).join('\n');if(key==='owner')value=result.owner;if(key==='exp_name')value=result.suggested_exp_name;if(key==='stats_batch_size')value=512;addField(container,definition,value,initial[key]);if(key==='action_semantics')container.append(featurePanel);}
   }
   if(fields.has('global_prompt'))fields.get('global_prompt').input.disabled=fields.get('prompt_mode').input.value!=='global';
   syncFlashFeatures();renderProtocol();
@@ -94,18 +105,19 @@ function fillForm(result) {
   fields.get('exp_name').input.dispatchEvent(new Event('input'));updatePath();
 }
 function renderProtocol(){
-  $('protocol').replaceChildren(node('div',`${protocol.action_dim} 维动作 · 模型 ${protocol.model_action_dim} 维 · ${protocol.action_hz} Hz · ${protocol.flash_reference?'π05 对照 · 同 FLASH 数据':protocol.flash?'FLASH · K=6 / stride=1 / 全参':'普通 π0.5'} · 模型动作 ${fields.get('action_semantics').input.value}`),node('div','英文 prompt 示例：'+protocol.prompt));
+  $('protocol').replaceChildren(node('div',`${protocol.action_dim} 维动作 · 模型 ${protocol.model_action_dim} 维 · ${protocol.action_hz} Hz · ${protocol.flash_reference?'π05 对照 · 同 FLASH 数据':protocol.flash?(fields.has('output_format')&&fields.get('output_format').input.value==='pi05'?'π0.5 动作序列 / 全参':'FLASH · K=6 / stride=1 / 全参'):'普通 π0.5'} · 模型动作 ${fields.get('action_semantics').input.value}`),node('div','英文 prompt 示例：'+protocol.prompt));
+  if(fields.has('network_architecture'))$('protocol').append(node('div','动作专家：'+fields.get('network_architecture').input.value+' · 预测格式：'+fields.get('output_format').input.value+' · 视觉语言骨干保持Transformer'));
   if(protocol.flash&&!protocol.flash_reference)$('protocol').append(node('div','模型动作表示：'+(fields.get('action_semantics').input.value==='delta'?'双臂 Delta / 双手 Absolute':'双臂和双手 Absolute')+' · 原始数据均为 Absolute · RTC=0'));
   if(protocol.flash)$('protocol').append(node('div',protocol.data_policy==='all_sources'?'全部来源参与训练 · 窗口等权 · 不留独立验证源 · 评估为训练内监测':'来源级训练 / 验证划分'));
   if(protocol.task_view)$('protocol').append(node('div','保留来源配置的任务筛选 / prompt 规则（见最终配置）。柠檬数据沿用已记录的 209 条筛选。'));
 }
 function syncFlashFeatures(){
-  const enabled=protocol.flash_features_available;
+  const enabled=protocol.flash_features_available&&(!fields.has('output_format')||fields.get('output_format').input.value==='flash');
   $('flash-features').classList.toggle('hidden',!protocol.flash);
   $('flash-timestamp').checked=flashTimestamp;
   $('flash-correlated').checked=flashBeta>0;
   $('flash-timestamp').disabled=!enabled;$('flash-correlated').disabled=!enabled;
-  $('flash-features-help').textContent=enabled?`两项独立于 Absolute / Delta、图像路数和 Prompt 模式。归一化作用于54点双臂时域，双手保持全局 quantile；相关高斯仅作用于训练系数扰动（β=${flashBeta>0?flashBeta:0.5}），推理无随机噪声。切换选项使用独立统计和新实验名，RTC=0。`:'这两个算法选项仅用于30Hz FLASH全参。';
+  $('flash-features-help').textContent=enabled?`两项独立于 Absolute / Delta、图像路数和 Prompt 模式。归一化作用于54点双臂时域，双手保持全局 quantile；相关高斯仅作用于训练系数扰动（β=${flashBeta>0?flashBeta:0.5}），推理无随机噪声。切换选项使用独立统计和新实验名，RTC=0。`:(protocol.flash_features_available?'π0.5输出暂不支持FLASH的54点时域统计及406维系数噪声。这两项已禁用；支持普通高斯、全局归一化及Absolute/Delta。':'这两个算法选项仅用于30Hz FLASH全参。');
 }
 function changeFlashFeatures(){
   if(!protocol.flash_features_available)throw Error('当前配置不支持FLASH算法选项');
@@ -113,7 +125,8 @@ function changeFlashFeatures(){
   flashBeta=$('flash-correlated').checked?(initial.flash_correlation_beta>0?initial.flash_correlation_beta:0.5):0;
   const name=fields.get('exp_name').input, action=fields.get('action_semantics').input.value;
   const inputs=fields.get('prompt_mode').input.value+'_rgb'+fields.get('video_views').input.value;
-  name.value=name.value.replace(/_(stage|global)_rgb[34]$/,'').replace(/_flash_(absolute|delta)_t[01]_b[0-9p]+$/,'')+'_flash_'+action+'_t'+Number(flashTimestamp)+'_b'+String(flashBeta).replaceAll('.','p')+'_'+inputs;
+  const architecture=fields.get('network_architecture').input.value, output=fields.get('output_format').input.value;
+  name.value=name.value.replace(/_(stage|global)_rgb[34]$/,'').replace(/_(transformer|mamba)_(flash|pi05)_(absolute|delta)_t[01]_b[0-9p]+$/,'').replace(/_flash_(absolute|delta)_t[01]_b[0-9p]+$/,'')+'_'+architecture+'_'+output+'_'+action+'_t'+Number(flashTimestamp)+'_b'+String(flashBeta).replaceAll('.','p')+'_'+inputs;
   name.dispatchEvent(new Event('input'));independentStats();
   $('sampling-mode').value='epoch_shuffle';$('groups').replaceChildren();$('groups-panel').classList.add('hidden');
   syncFlashFeatures();renderProtocol();updatePath();

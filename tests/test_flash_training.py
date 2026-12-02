@@ -29,7 +29,7 @@ from scripts.train_flash import step
 from training_configs.experiments.tomato_sharpa.flash.tomato_fr3_sharpa_flash_fullft_v1 import build_config
 
 
-def shrink_network(monkeypatch):
+def shrink_network(monkeypatch, *, head_zeroinit=True):
     from openpi.models import gemma
     from openpi.models import siglip
 
@@ -51,6 +51,7 @@ def shrink_network(monkeypatch):
             num_heads=2,
             patch_size=(112, 112),
             pool_type="none",
+            head_zeroinit=head_zeroinit,
             scan=False,
             dtype_mm="float32",
         ),
@@ -147,7 +148,12 @@ def test_fullft_update_checkpoint_and_rejected_nonfinite(prepared, monkeypatch, 
     shrink_network(monkeypatch)
     config = replace(
         prepared,
-        model=replace(prepared.model, dtype="float32", max_token_len=8),
+        model=replace(
+            prepared.model,
+            dtype="float32",
+            max_token_len=8,
+            **({"mamba": replace(prepared.model.mamba, dtype="float32")} if hasattr(prepared.model, "mamba") else {}),
+        ),
         weight_loader=weight_loaders.NoOpWeightLoader(),
         lr_schedule=replace(prepared.lr_schedule, warmup_steps=0, peak_lr=2.5e-4, decay_steps=100, decay_lr=1e-5),
     )
@@ -157,8 +163,14 @@ def test_fullft_update_checkpoint_and_rejected_nonfinite(prepared, monkeypatch, 
                 config,
                 model=Pi0Config(**{f.name: getattr(config.model, f.name) for f in fields(Pi0Config)}),
                 policy_metadata={**config.policy_metadata, "algorithm": "flash_reference"},
+                data=replace(
+                    config.data, assets=replace(config.data.assets, asset_id=config.data.assets.asset_id + "_reference")
+                ),
             )
         )
+    if reference:
+        prepare(config)
+        config = bind_stats(config)
     mesh = sharding.make_mesh(1)
     state, _ = init_train_state(config, jax.random.key(42), mesh, resume=False)
     obs = config.model.fake_obs()

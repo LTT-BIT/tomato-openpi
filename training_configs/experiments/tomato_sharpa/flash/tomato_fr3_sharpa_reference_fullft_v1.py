@@ -1,4 +1,4 @@
-"""Native pi05 reference using exactly the FLASH training and monitoring windows and stats."""
+"""Native pi05 reference using exactly the FLASH training and monitoring windows; independent asset identity."""
 
 from dataclasses import fields
 from dataclasses import replace
@@ -19,6 +19,10 @@ def build_config():
             name="pi05_sharpa_absolute_flash_reference_all480_fullft_v2",
             exp_name="sharpa_absolute_flash_reference_all480_fullft_s42",
             model=model,
+            data=replace(
+                config.data,
+                assets=replace(config.data.assets, asset_id=config.data.assets.asset_id + "_pi05_reference_v3"),
+            ),
             freeze_filter=model.get_freeze_filter(),
             policy_metadata={**config.policy_metadata, "algorithm": "flash_reference"},
         )

@@ -253,6 +253,10 @@ def config_values(config) -> dict:
     )
     if config.policy_metadata.get("algorithm") == "flash":
         values.update(flash_ui.options(config))
+        values.update(
+            network_architecture=getattr(config.model, "network_architecture", "transformer"),
+            output_format=getattr(config.model, "output_format", "flash"),
+        )
     if len(config.data.lerobot_datasets) > 1:
         values["dataset_roots"] = [spec.root for spec in config.data.lerobot_datasets]
     if config.policy_metadata.get("algorithm") in ("flash", "flash_reference"):
@@ -303,6 +307,8 @@ def identifier(value: str, label: str) -> str:
 def apply_overrides(config, values: dict):
     """Only allow presentation fields; preserve embodiment, task view and freeze filter."""
     allowed = set(TRAIN_INTS + LR_FIELDS + OPT_FIELDS + TEXT_FIELDS + SCHEDULE_FIELDS) | {
+        "network_architecture",
+        "output_format",
         "flash_timestamp",
         "flash_correlation_beta",
         "prompt_mode",
@@ -337,8 +343,16 @@ def apply_overrides(config, values: dict):
     native_flash = config.policy_metadata.get("algorithm") == "flash"
     if native_flash:
         selection = {key: values.get(key, default) for key, default in flash_ui.options(config).items()}
-        config = flash_ui.configure(config, **selection, asset_id=values["asset_id"])
-    elif any(key in values for key in ("flash_timestamp", "flash_correlation_beta")):
+        config = flash_ui.configure(
+            config,
+            **selection,
+            asset_id=values["asset_id"],
+            network_architecture=values.get("network_architecture"),
+            output_format=values.get("output_format"),
+        )
+    elif any(
+        key in values for key in ("network_architecture", "output_format", "flash_timestamp", "flash_correlation_beta")
+    ):
         raise ValueError("独立算法选项仅支持 FLASH")
     source_semantics = (
         flash_ui.options(config)["action_semantics"]

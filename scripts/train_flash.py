@@ -15,6 +15,7 @@ import optax
 import wandb
 
 from openpi.models import model as model_lib
+from openpi.models.pi0_flash_mamba import ActionOutput
 from openpi.models.tokenizer import PaligemmaTokenizer
 from openpi.training import checkpoints
 from openpi.training import sharding
@@ -34,6 +35,17 @@ def step(config, rng, state, batch):
     model.train()
 
     def objective(m):
+        if getattr(config.model, "output_format", "flash") == "pi05":
+            values = m.loss_components(
+                jax.random.fold_in(rng, state.step),
+                observation,
+                history=history,
+                target_ext=target,
+                train=True,
+                augmentation_rng=jax.random.fold_in(jax.random.key(config.augmentation_seed), state.step),
+            )
+            values = {k: jnp.mean(v) for k, v in values.items()}
+            return values["loss"], values
         if config.policy_metadata.get("algorithm") == "flash_reference":
             from openpi.shared.flash_polynomial import normalize_actions
 
@@ -111,6 +123,10 @@ def evaluate_batch(model_def, params, batch, rng, *, reference=False, q01=None, 
         oracle = unnormalize_actions(
             polynomial.reconstruct(polynomial.fit_target(normalize_actions(target, low, high))), low, high
         )
+    elif isinstance(model, ActionOutput):
+        values = model.loss_components(rng, obs, history=history, target_ext=target, train=False)
+        prediction = model.sample_actions(rng, obs, history=history)
+        oracle = target[:, 2:52]
     else:
         values = model.loss_components(rng, obs, history=history, target_ext=target, train=False)
         prediction = model.sample_actions(rng, obs, history=history)
@@ -147,6 +163,7 @@ def validation(config, state, dataset, data_sharding, evaluator):
     result = {
         "normalized_action_flow_loss"
         if config.policy_metadata.get("algorithm") == "flash_reference"
+        or getattr(config.model, "output_format", "flash") == "pi05"
         else "coefficient_loss": float(np.mean(coefficients)),
         "windows": len(error),
         "evaluation_scope": dataset.manifest["contract"].get("evaluation_scope", "held_out_sources"),

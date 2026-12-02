@@ -30,6 +30,17 @@ def is_flash(config):
     return getattr(config.model, "poly_degree", None) == 6 and hasattr(config.model, "freeze_vlm")
 
 
+def prediction_identity(config):
+    return config.policy_metadata.get("_native_predictor") or {
+        "network_architecture": getattr(config.model, "network_architecture", "transformer"),
+        "output_format": getattr(
+            config.model,
+            "output_format",
+            "pi05" if config.policy_metadata.get("algorithm") == "flash_reference" else "flash",
+        ),
+    }
+
+
 def asset_directory(config):
     return Path(config.data.assets.assets_dir or config.assets_dirs) / config.data.assets.asset_id
 
@@ -155,13 +166,14 @@ def prepare(config, *, batch_size=512):
         lo, hi = np.quantile(array, [0.01, 0.99], axis=0)
         stats[name] = normalize.NormStats(mean=array.mean(axis=0), std=array.std(axis=0), q01=lo, q99=hi)
     contract = {
-        "version": 2,
+        "version": 3,
+        "predictor": prediction_identity(config),
         "inputs": input_contract(config),
         "action_semantics": "absolute",
         "horizon": 50,
         "history": 8,
         "target": 54,
-        "K": 6,
+        "K": 6 if prediction_identity(config)["output_format"] == "flash" else None,
         "stride": 1,
         "data_seed": config.data_seed,
         "roots": [str(Path(s.root).resolve()) for s in config.data.lerobot_datasets],
@@ -209,11 +221,17 @@ def preflight(config, *, require_norm=True):
 
     if config.model.rtc_max_delay or getattr(config.model, "freeze_vlm", False) or config.data.extra_delta_transform:
         raise ValueError("Standard FLASH requires FullFT Absolute without RTC")
+    if (
+        hasattr(config.weight_loader, "network_architecture")
+        and config.weight_loader.network_architecture != prediction_identity(config)["network_architecture"]
+    ):
+        raise ValueError("Weight loader architecture differs from model")
     if config.sampling_mode != "epoch_shuffle" or config.sampling_groups:
         raise ValueError("FLASH requires deterministic epoch_shuffle, without weighted groups")
     policy = data_policy(config)
     records = inventory(config)
     result = {
+        "predictor": prediction_identity(config),
         "inputs": input_contract(config),
         "episodes": len(records),
         "frames": sum(r["rows"] for r in records),
@@ -222,7 +240,7 @@ def preflight(config, *, require_norm=True):
         "data_policy": policy,
         "evaluation_scope": "training_data" if policy == "all_sources" else "held_out_sources",
         "training_action_semantics": "absolute",
-        "K": 6,
+        "K": 6 if prediction_identity(config)["output_format"] == "flash" else None,
         "stride": 1,
     }
     if not require_norm:
@@ -235,6 +253,8 @@ def preflight(config, *, require_norm=True):
     unsigned = {k: v for k, v in manifest.items() if k != "sha256"}
     if digest(unsigned) != manifest["sha256"] or seal["manifest_sha256"] != manifest["sha256"]:
         raise ValueError("FLASH manifest fingerprint mismatch")
+    if manifest["contract"].get("predictor") != prediction_identity(config):
+        raise ValueError("Network/output changed; use independent assets")
     if manifest["contract"].get("inputs") != input_contract(config):
         raise ValueError("FLASH prompt/camera contract changed; use a new asset_id")
     if manifest["contract"].get("data_policy", "source_holdout") != policy:
