@@ -10,6 +10,7 @@ from openpi.training.dagger_bc import VERSION
 from openpi.training.dagger_bc import BcDataset
 from openpi.training.dagger_bc import BcView
 from openpi.training.dagger_bc import digest
+from openpi.training.dagger_bc import expand_bc_roots
 from openpi.training.dagger_bc import inventory
 from scripts.training_ui_config import identifier
 from training_configs import common
@@ -39,6 +40,7 @@ def prepare(
         or any(type(value) is not int or value <= 0 for value in (batch_size, steps, horizon))
     ):
         raise ValueError("Invalid views, mixture weights or demonstration count")
+    bc = expand_bc_roots(bc)
     specs = tuple(
         cfg.LeRobotDatasetSpec(
             repo_id=f"sharpa_bc/source_{i}", root=str(Path(root).expanduser().resolve(strict=True)), weight=1.0
@@ -85,6 +87,7 @@ def prepare(
         "expected_demo_episodes": expected_demo_episodes,
         "video_views": video_views,
         "horizon": horizon,
+        "action_hz": 30,
         "batch_size": batch_size,
         "num_train_steps": steps,
         "groups": groups,

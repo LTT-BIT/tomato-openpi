@@ -420,3 +420,180 @@ def test_prepare_requires_demo_count_and_preserves_read_only_sources(mixture, tm
     with pytest.raises(ValueError, match="read-only"):
         prepare(**kwargs, output=forbidden, expected_demo_episodes=1)
     assert not forbidden.exists()
+
+
+def aligned_package(root, *, goal=False):
+    """Current processing-main training delivery contract, with real encoded RGB."""
+    import shutil
+
+    shutil.rmtree(root / "annotations")
+    shutil.rmtree(root / "processing")
+    info = json.loads((root / "meta/info.json").read_text())
+    info.update(output_profile="dagger_aligned_v1", variant="BC", selection_profile="reason-recap-v2")
+    for key in ("dagger.clean_segment_id", "dagger.segment_id", "coarse_stage_index"):
+        info["features"].pop(key, None)
+    for ep in range(info["total_episodes"]):
+        path = root / f"data/chunk-000/episode_{ep:06d}.parquet"
+        table = pq.read_table(path).drop(["dagger.clean_segment_id", "dagger.segment_id", "coarse_stage_index"])
+        owners = np.zeros((8, 4), np.int8)
+        owners[:3, :2] = 2
+        owners[4:6, 2:] = 2
+        owners[6:, :2] = 2
+        extra = {
+            "dagger.boundary": [0, 0, 0, 0, 1, 1, 2, 2],
+            "dagger.intervention_id": [ep + 1] * 8,
+            "dagger.reason_id": [1] * 8,
+            "dagger.ownership": owners.tolist(),
+            "dagger.training_stage_id": [0 if goal else 1] * 8,
+            "dagger.training_stage_known": [not goal] * 8,
+            "dagger.prompt_source": [2 if goal else 1] * 8,
+        }
+        task = json.loads((root / "meta/tasks.jsonl").read_text().splitlines()[0])["task"]
+        table = table.set_column(table.schema.get_field_index("task_index"), "task_index", pa.array([0] * 8))
+        for key, values in extra.items():
+            table = table.append_column(key, pa.array(values))
+            info["features"][key] = {
+                "dtype": str(np.asarray(values).dtype),
+                "shape": [4 if key.endswith("ownership") else 1],
+            }
+        pq.write_table(table, path)
+        json_write(
+            root / f"processing/episode_{ep:06d}.json",
+            {
+                "source_episode_uid": f"recording-{ep}",
+                "correction_uid": f"recording-{ep}:{ep + 1}",
+                "intervention_id": ep + 1,
+                "parent_rows": list(range(8)),
+                "reason_code": "F01_early",
+                "reason_stage_map": {"F01_early": "harvest", "F04_other": None},
+                "correction_subtask": None if goal else "harvest",
+                "correction_prompt": task,
+                "annotation_source": "task_goal" if goal else "operator_reason_mapping",
+            },
+        )
+    json_write(root / "meta/info.json", info)
+    json_write(
+        root / "meta/platform_protocol.json",
+        {
+            "profile": "dagger_aligned_v1",
+            "variant": "BC",
+            "selection_profile": "reason-recap-v2",
+            "action_basis": "absolute_joint_position",
+            "body_parts": [7, 22, 7, 22],
+        },
+    )
+    json_write(root / "processing/lineage.json", {"variant": "BC", "parent_checksums_sha256": "a" * 64})
+    json_write(root / "_SUCCESS", {"lineage_sha256": digest(root / "processing/lineage.json")})
+    checksums(root)
+
+
+@pytest.mark.parametrize("goal", [False, True])
+def test_aligned_bc_delivery_prompts_windows_ui_and_frozen_pool(mixture, tmp_path, goal):
+    from openpi.training.dagger_bc import expand_bc_roots
+
+    config, _ = mixture
+    bc = Path(config.data.lerobot_datasets[1].root)
+    aligned_package(bc, goal=goal)
+    data = config.data.create(config.assets_dirs, config.model)
+    source = BcDataset(data, 3, verify=True)
+    assert len(source) == 22
+    assert source.report[1]["corrections"] == 2
+    assert source.report[1]["reasons"] == ["F01_early"]
+    # Clock gap and boundary changes still truncate independently of supplied horizon.
+    assert np.count_nonzero(source.vectors(11)["bc_action_weight"]) == 29
+    assert np.count_nonzero(source.vectors(12)["bc_action_weight"]) == 29
+    assert (
+        source.vectors(12)["prompt"]
+        == json.loads((bc / "processing/episode_000000.json").read_text())["correction_prompt"]
+    )
+    config.data.compute_normalization(config, batch_size=4)
+    batch = next(iter(data_loader.create_data_loader(config)))
+    assert batch[1].shape == batch[3].shape == (2, 3, 58)
+    assert expand_bc_roots([tmp_path]) == [bc]
+    with pytest.raises(ValueError, match="Duplicate"):
+        expand_bc_roots([bc, tmp_path])
+    # Publish a new immutable personal config and expose actual source details to UI.
+    result = prepare(
+        demo=[config.data.lerobot_datasets[0].root],
+        bc=[bc],
+        output=tmp_path / "aligned.json",
+        owner="tester",
+        experiment="aligned",
+        expected_demo_episodes=1,
+        batch_size=10,
+        horizon=3,
+    )
+    new_config = build_config(result["manifest"])
+    assert [g.weight for g in new_config.sampling_groups] == [7, 3]
+    assert new_config.data.action_hz == 30
+    payload = ui.config_values(new_config)
+    assert payload["sampling_groups"][1]["weight"] == 3
+    assert new_config.policy_metadata["bc_sources"][1]["prompt_sources"] == [
+        "task_goal" if goal else "operator_reason_mapping"
+    ]
+    changed = {
+        **ui.config_values(new_config),
+        "exp_name": "aligned_55",
+        "sampling_groups": [{**g, "weight": 5} for g in ui.config_values(new_config)["sampling_groups"]],
+    }
+    assert [g.weight for g in ui.apply_overrides(new_config, changed).sampling_groups] == [5, 5]
+
+
+@pytest.mark.parametrize(
+    "bad", ["f04", "unknown", "disabled", "owner", "prompt", "rate", "proof", "recap", "duplicate"]
+)
+def test_aligned_bc_rejects_invalid_deliveries(mixture, tmp_path, bad):
+    import shutil
+
+    config, _ = mixture
+    bc = Path(config.data.lerobot_datasets[1].root)
+    aligned_package(bc)
+    path = bc / "processing/episode_000000.json"
+    provenance = json.loads(path.read_text())
+    if bad in ("f04", "unknown", "disabled", "prompt"):
+        if bad == "f04":
+            provenance["reason_code"] = "F04_other"
+        if bad == "unknown":
+            provenance["reason_code"] = None
+        if bad == "disabled":
+            provenance["reason_stage_map"]["F01_early"] = None
+        if bad == "prompt":
+            provenance["correction_prompt"] = "Wrong instruction"
+        json_write(path, provenance)
+    elif bad == "owner":
+        path = bc / "data/chunk-000/episode_000000.parquet"
+        table = pq.read_table(path)
+        table = table.set_column(
+            table.schema.get_field_index("dagger.ownership"), "dagger.ownership", pa.array([[1] * 4] * 8)
+        )
+        pq.write_table(table, path)
+    elif bad in ("rate", "recap"):
+        path = bc / "meta/info.json"
+        info = json.loads(path.read_text())
+        info.update({"fps": 20} if bad == "rate" else {"variant": "RECAP"})
+        json_write(path, info)
+    elif bad == "proof":
+        json_write(bc / "_SUCCESS", {"lineage_sha256": "wrong"})
+    data = config.data.create(config.assets_dirs, config.model)
+    if bad == "duplicate":
+        copied = tmp_path / "duplicate"
+        shutil.copytree(bc, copied)
+        data = replace(
+            data,
+            lerobot_datasets=(*data.lerobot_datasets, replace(data.lerobot_datasets[1], root=str(copied))),
+            source_roles=("demo", "bc", "bc"),
+        )
+    checksums(bc)
+    errors = {
+        "f04": "expert",
+        "unknown": "expert",
+        "disabled": "expert",
+        "owner": "human intervention",
+        "prompt": "Prompt disagree",
+        "rate": "30Hz",
+        "proof": "proof changed",
+        "recap": "RECAP",
+        "duplicate": "Duplicate",
+    }
+    with pytest.raises(ValueError, match=errors[bad]):
+        BcDataset(data, 3, verify=True)

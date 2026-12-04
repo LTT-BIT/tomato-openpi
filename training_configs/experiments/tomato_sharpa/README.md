@@ -576,15 +576,15 @@ JAX_PLATFORMS=cpu CUDA_VISIBLE_DEVICES='' bash scripts/python.sh -m scripts.toma
 
 ## 209条示范＋DAgger BC：掩码训练入口
 
-`subtasks.sharpa_dagger_bc` 为普通 π0.5 新建独立混训实验。它读取 `dagger-convert-ui` 的 BC 成品，不能使用历史回放目录、RECAP、numeric-only 或未封存成品。示范默认要求209条；发布前核对 normal 原始目录中的所有粗阶段已审核保存。示范侧可直接读取 `annotations/subtasks/coarse/episode_*.json` 或旧 `annotations/episode_*.json` 的阶段英文文本，不要求先复制成旧204条训练包。DAgger阶段采用执行控制上下文生成的真实记录，与成品 task_index 核对；其 `reviewed=false` 保留，不冒充人工复核。
+`subtasks.sharpa_dagger_bc` 为普通 π0.5 新建独立混训实验。它读取 `convert_data_job-worker/main` 的30Hz BC成品（保留旧版导出兼容），不能使用历史回放目录、RECAP、numeric-only 或未封存成品。示范默认要求209条；发布前核对 normal 原始目录中的所有粗阶段已审核保存。示范侧可直接读取 `annotations/subtasks/coarse/episode_*.json` 或旧 `annotations/episode_*.json` 的阶段英文文本，不要求先复制成旧204条训练包。新版BC读取 `dagger_aligned_v1` / `reason-recap-v2` 派生成品，使用实际 `task_index -> meta/tasks.jsonl`，并与逐片段纠偏指令、原因映射及来源记录核对；不要求新版BC附带旧粗阶段JSON。原因映射与整任务模式均支持，采集stage不视为独立复核标注。F04、无原因、禁用原因及非人工所有权不能成为专家监督。当前Pi0.5入口要求英文非空指令；中文成品需在处理端选择英文模板，不静默翻译。
 
 数据存储的116D示范state和canonical58 DAgger state按具名协议统一到左臂7、左手22、右臂7、右手22。动作来自真实下发的绝对目标；训练只对双臂做相对当前state的Delta，双手保持Absolute。三路／四路由清单固定，ROI是第四路图像。普通读取器发现DAgger掩码会拒绝读取，防止静默丢失监督约束。
 
-逐起点构建50步窗口，使用 `dagger.action_mask`、`dagger.action_weight` 和每个部位的 `dagger.max_horizon`；再次限制清洗删除、接管编号、粗阶段及源时钟断档边界。全无效起点不采样，尾部补零且不监督。部分接管只训练有效部位，保持、恢复和被排除片段不会作为专家标签；无效标签在归一化后再次置零，也不进入模型的带噪动作输入。每样本loss为有效位置的加权误差之和除以有效位置数量，保留如0.3的置信度作用；再应用独立的分组Loss权重。默认分组Loss均为1。
+逐起点构建50步窗口，使用 `dagger.action_mask`、`dagger.action_weight` 和每个部位的 `dagger.max_horizon`；再次限制物理片段、清洗/控制边界、接管编号、训练指令及源时钟断档边界。全无效起点不采样，尾部补零且不监督。部分接管只训练有效部位，保持、恢复和被排除片段不会作为专家标签；无效标签在归一化后再次置零，也不进入模型的带噪动作输入。每样本loss为有效位置的加权误差之和除以有效位置数量，保留如0.3的置信度作用；再应用独立的分组Loss权重。默认分组Loss均为1。
 
 联合归一化从原始向量重新计算：state覆盖所有有效起点，action按实际Delta窗口的有效维度分别计算mean/std及分位数，记录逐维计数；采样比例和正数Loss权重不改变统计。不能复用旧204条、单独DAgger绝对动作统计或定位器使用的state统计。文件、掩码、阶段、顺序和代码绑定清单、统计及采样审计；checkpoint保留 `bc_norm_metadata.json`，完整optimizer/step和采样位置继续按原机制恢复。
 
-在26/27/28/29中选定的训练服务器准备好真实成品后，使用**实际LeRobot根目录**（可重复传入多个 `--demo`、`--bc`），例如：
+在26/27/28/29中选定的训练服务器准备好真实成品后，使用**实际LeRobot根目录**（可重复传入多个 `--demo`、`--bc`；新版 `--bc` 也可选择包含多个已封存原因包的交付目录，准备时一次展开并冻结，不随新增包自动改变训练），例如：
 
 ```bash
 # 仅示例路径，替换为已审核的示范子包与正式BC批次；此命令只冻结和生成个人配置。
@@ -596,6 +596,8 @@ bash scripts/python.sh -m scripts.prepare_sharpa_bc \
   --video-views 4 --expected-demo-episodes 209 \
   --demo-weight 7 --bc-weight 3 --batch-size 256 --steps 20000
 ```
+
+新版只接受30Hz的BC训练派生包，不直接加载原生母本、normal或RECAP，不在训练端重采样。校验 `_SUCCESS` 与来源lineage绑定、全文件校验和、具名58维顺序和监督掩码；重复目录或重复源录制帧直接拒绝。UI协议区显示每包原因、接管数、片段数、有效起点及指令来源。
 
 工具核对输入、全文件哈希、BC成品完整清单及示范数量，生成不可覆盖的混训manifest和Git忽略的个人Python配置。训练服务器更新代码并重启UI后，在“本地个人配置”中刷新并选择该配置；数据与动作协议由清单固定，比例、batch和学习率可在新实验中调整。当前实验约定：示范／BC默认7:3，5:5作为对照，两组额外Loss权重均为1。UI“采样策略”中直接修改demo和bc的采样权重；7和3、70和30等价，5和5表示等比例。改变比例使用新实验名，不接续另一配比的optimizer和采样计划；数据与动作协议相同且统计绑定通过时可以复用联合统计。对照保持相同数据、初始化及训练预算。正式来源尚未准备好时不创建伪就绪清单；待数据处理、审核、发布及训练前验收完成后，再由用户显式启动正式训练。
 

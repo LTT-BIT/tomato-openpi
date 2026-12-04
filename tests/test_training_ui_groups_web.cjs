@@ -231,3 +231,19 @@ for(const mode of ['stratified_batch_shuffle','stratified_batch_replacement']){
     assert.equal(values.sampling_groups[0].weight,7);
   });
 }
+
+test('BC protocol shows delivered reasons, eligible starts and fixed 30Hz sampling guidance',()=>{
+  const {run,elements}=setup();
+  elements.set('protocol',new Element('div'));
+  run(`initial={assets_dir:'/assets',asset_id:'bc',rtc_max_delay:0,action_semantics:'delta'};
+    protocol={cameras:['cam0','cam2','cam1'],action_dim:58,model_action_dim:58,action_hz:30,actions:'delta',prompt:'Harvest',
+      bc_sources:[{role:'bc',episodes:12,eligible_starts:240,reasons:['F01_early','F02_retry'],corrections:8,prompt_sources:['operator_reason_mapping'],root:'/bc/batch'}]};
+    renderProtocol();`);
+  const text=elements.get('protocol').children.map(el=>el.textContent).join('\n');
+  assert.match(text,/固定 30Hz/);
+  assert.match(text,/7:3，5:5/);
+  assert.match(text,/F01_early \/ F02_retry/);
+  assert.match(text,/240 个有效起点/);
+  assert.match(text,/接管 8/);
+  assert.match(text,/operator_reason_mapping/);
+});

@@ -433,6 +433,7 @@ def defaults(module: str, *, dataset_manifest=None) -> dict:
             ),
             "training_episodes": config.policy_metadata.get("training_episodes"),
             "training_frames": config.policy_metadata.get("training_frames"),
+            "bc_sources": config.policy_metadata.get("bc_sources", []),
             "prompt_profile": config.policy_metadata.get("prompt_profile"),
         },
     }

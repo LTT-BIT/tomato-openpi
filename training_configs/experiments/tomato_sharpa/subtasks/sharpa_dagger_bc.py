@@ -27,6 +27,8 @@ def build_config(manifest=None, expected_sha256=None):
     record = json.loads(path.read_text())
     if record.get("schema") != VERSION or record.get("ready") is not True:
         raise ValueError("Expected a prepared Sharpa demo/DAgger BC mixture manifest")
+    if record.get("action_hz", 30) != 30:
+        raise ValueError("Sharpa BC training requires 30Hz")
     specs = tuple(
         cfg.LeRobotDatasetSpec(repo_id=row["repo_id"], root=row["root"], weight=1.0) for row in record["sources"]
     )
@@ -91,7 +93,8 @@ def build_config(manifest=None, expected_sha256=None):
             "bc_manifest_sha256": sha,
             "supervision": VERSION,
             "prompt_example": record["prompt_example"],
-            "prompt_source": "reviewed demo coarse annotations; BC executed_control_context",
+            "prompt_source": "reviewed demo coarse; BC exported effective task_index with correction provenance",
+            "bc_sources": record["source_summary"],
             "training_episodes": sum(source["episodes"] for source in record["source_summary"]),
             "training_frames": sum(source["eligible_starts"] for source in record["source_summary"]),
         },

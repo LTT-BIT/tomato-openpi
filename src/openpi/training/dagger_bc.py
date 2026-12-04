@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 
 import datasets
@@ -99,6 +100,133 @@ def verify_bc_package(root):
         raise ValueError("DAgger package checksum inventory is incomplete")
 
 
+ALIGNED_PROFILE = "dagger_aligned_v1"
+ALIGNED_KEYS = (
+    "dagger.action_mask",
+    "dagger.action_weight",
+    "dagger.max_horizon",
+    "dagger.excluded",
+    "source_timestamp_ns",
+    "dagger.boundary",
+    "dagger.intervention_id",
+    "dagger.reason_id",
+    "dagger.ownership",
+    "dagger.training_stage_id",
+    "dagger.training_stage_known",
+    "dagger.prompt_source",
+)
+
+
+def expand_bc_roots(roots):
+    """Freeze selected BC delivery trees now; never rescan them during training."""
+    result = []
+    for value in roots:
+        root = Path(value).expanduser().resolve(strict=True)
+        candidates = (
+            [root / "meta/info.json"] if (root / "meta/info.json").is_file() else sorted(root.rglob("meta/info.json"))
+        )
+        found = []
+        for path in candidates:
+            info = read(path)
+            dataset_root = path.parent.parent
+            if info.get("output_profile") == ALIGNED_PROFILE:
+                if info.get("variant") != "BC":
+                    continue
+            else:
+                protocols = list((dataset_root / "processing").glob("episode_*/platform_protocol.json"))
+                if (dataset_root / "meta/platform_protocol.json").is_file():
+                    protocols.append(dataset_root / "meta/platform_protocol.json")
+                if not any(
+                    read(p).get("schema") == "sharpa.dagger.export.v1" and read(p).get("purpose") == "bc"
+                    for p in protocols
+                ):
+                    continue
+            found.append(dataset_root.resolve())
+        if not found:
+            raise ValueError(f"No BC datasets in selected delivery: {root}")
+        result.extend(found)
+    if len(set(result)) != len(result):
+        raise ValueError("Duplicate BC dataset selection")
+    return result
+
+
+def aligned_protocol(root, info):
+    protocol = read(root / "meta/platform_protocol.json")
+    if (
+        info.get("variant") != "BC"
+        or info.get("selection_profile") != "reason-recap-v2"
+        or protocol.get("profile") != ALIGNED_PROFILE
+        or protocol.get("variant") != "BC"
+        or protocol.get("selection_profile") != "reason-recap-v2"
+        or protocol.get("action_basis") != "absolute_joint_position"
+        or protocol.get("body_parts") != list(PARTS)
+    ):
+        raise ValueError(
+            "Expected reason-recap-v2 BC delivery with absolute canonical58 actions; normal/RECAP are separate"
+        )
+    lineage = read(root / "processing/lineage.json")
+    if read(root / "_SUCCESS").get("lineage_sha256") != digest(root / "processing/lineage.json"):
+        raise ValueError("BC completion/lineage proof changed")
+    if lineage.get("variant") != "BC" or not lineage.get("parent_checksums_sha256"):
+        raise ValueError("BC delivery lacks parent lineage")
+    return protocol
+
+
+def aligned_prompts(root, episode, table, tasks):
+    provenance = read(root / f"processing/episode_{episode:06d}.json")
+    rows = provenance.get("parent_rows", [])
+    if (
+        not provenance.get("source_episode_uid")
+        or not provenance.get("correction_uid")
+        or type(provenance.get("intervention_id")) is not int
+        or provenance["intervention_id"] < 1
+        or len(rows) != len(table["action"])
+        or any(type(i) is not int or i < 0 for i in rows)
+        or np.any(np.diff(rows) != 1)
+    ):
+        raise ValueError("BC correction source mapping is missing or discontinuous")
+    reason = provenance.get("reason_code")
+    mapping = provenance.get("reason_stage_map", {})
+    stage = mapping.get(reason)
+    stages = {"harvest": 1, "pickup": 2, "adjust": 3, "return": 4}
+    match = re.fullmatch(r"F([0-9]{2})_[A-Za-z0-9_]+", reason or "")
+    if not match or int(match[1]) in (0, 4) or stage not in stages:
+        raise ValueError("Unlabelled/F04/disabled corrections cannot be BC expert supervision")
+    target = provenance.get("correction_subtask")
+    if target not in (None, stage):
+        raise ValueError("BC correction target disagrees with reason mapping")
+    expected_source = 2 if target is None else 1
+    if provenance.get("annotation_source") != ("task_goal" if target is None else "operator_reason_mapping"):
+        raise ValueError("BC annotation source disagrees with correction target")
+    ids = np.asarray(table["dagger.intervention_id"])
+    reasons = np.asarray(table["dagger.reason_id"])
+    owners = np.asarray(table["dagger.ownership"])
+    mask = np.asarray(table["dagger.action_mask"], bool)
+    if (
+        ids.shape != (len(rows),)
+        or np.any(ids != provenance["intervention_id"])
+        or reasons.shape != ids.shape
+        or np.any(reasons != int(match[1]))
+        or owners.shape != (len(rows), 4)
+        or np.any(mask & ~np.repeat(owners == 2, PARTS, axis=1))
+    ):
+        raise ValueError("BC supervision must belong to the labelled human intervention")
+    for key, expected in (
+        ("dagger.training_stage_id", stages[target] if target else 0),
+        ("dagger.training_stage_known", target is not None),
+        ("dagger.prompt_source", expected_source),
+    ):
+        values = np.asarray(table[key])
+        if values.shape != ids.shape or np.any(values != expected):
+            raise ValueError("BC training label provenance disagrees with correction target")
+    prompts = np.asarray([tasks[int(i)] for i in table["task_index"]], dtype=object)
+    if any(not isinstance(t, str) or not t.strip() or not t.isascii() for t in prompts):
+        raise ValueError("Expected a nonempty English source Prompt for Pi0.5")
+    if any(t != provenance.get("correction_prompt") for t in prompts):
+        raise ValueError("BC effective task_index and correction Prompt disagree")
+    return prompts, provenance
+
+
 def stage_prompts(root, episode, count, tasks, task_ids, role):
     paths = (
         root / f"annotations/subtasks/coarse/episode_{episode:06d}.json",
@@ -142,6 +270,7 @@ class BcDataset:
         self._readers = {}
         ids, positions = [], []
         self.report = []
+        delivered_frames = set()
         for si, (item, role) in enumerate(zip(self.layout, self.roles, strict=True)):
             root, info = Path(item["root"]), item["info"]
             if info.get("codebase_version") != "v2.1" or info["fps"] != 30:
@@ -157,7 +286,11 @@ class BcDataset:
                 r["task_index"]: r["task"]
                 for r in map(json.loads, (root / "meta/tasks.jsonl").read_text().splitlines())
             }
+            aligned = role == "bc" and info.get("output_profile") == ALIGNED_PROFILE
+            if aligned:
+                aligned_protocol(root, info)
             accepted = 0
+            reasons, prompt_sources, source_uids, corrections = set(), set(), set(), set()
             for row in sorted(item["episodes"], key=lambda r: r["episode_index"]):
                 ep = row["episode_index"]
                 path = root / info["data_path"].format(
@@ -173,13 +306,35 @@ class BcDataset:
                         raise FileNotFoundError(f"Missing training RGB video: {video}")
                 table = self._table(ei)
                 eligible = np.flatnonzero(np.any(table["weights"] > 0, axis=1))
+                if aligned:
+                    provenance = table["provenance"]
+                    reasons.add(provenance["reason_code"])
+                    prompt_sources.add(provenance["annotation_source"])
+                    source_uids.add(provenance["source_episode_uid"])
+                    corrections.add(provenance["correction_uid"])
+                    for stamp in table["stamps"][eligible]:
+                        identity = (provenance["source_episode_uid"], int(stamp))
+                        if identity in delivered_frames:
+                            raise ValueError("Duplicate BC source frames across selected packages")
+                        delivered_frames.add(identity)
                 accepted += len(eligible)
                 ids.extend((item["mapping"][ep], int(i)) for i in eligible)
                 positions.extend((ei, int(i)) for i in eligible)
             if not accepted:
                 raise ValueError("Every mixing source must contain eligible supervised starts")
             self.report.append(
-                {"root": str(root), "role": role, "episodes": len(item["episodes"]), "eligible_starts": accepted}
+                {
+                    "root": str(root),
+                    "role": role,
+                    "episodes": len(item["episodes"]),
+                    "eligible_starts": accepted,
+                    "profile": ALIGNED_PROFILE if aligned else "legacy",
+                    "fps": info["fps"],
+                    "reasons": sorted(reasons),
+                    "prompt_sources": sorted(prompt_sources),
+                    "source_recordings": len(source_uids),
+                    "corrections": len(corrections),
+                }
             )
         self.positions = np.asarray(positions, dtype=np.int64)
         self.frame_ids = np.asarray(ids, dtype=np.int64)
@@ -194,7 +349,11 @@ class BcDataset:
         si, episode, path, length, role, tasks = self.episodes[index]
         root, info = Path(self.layout[si]["root"]), self.layout[si]["info"]
         columns = ["observation.state", "action", "frame_index", "episode_index", "task_index"]
-        if role == "bc":
+        aligned = role == "bc" and info.get("output_profile") == ALIGNED_PROFILE
+        if aligned:
+            aligned_protocol(root, info)
+            columns += list(ALIGNED_KEYS)
+        elif role == "bc":
             columns += list(MASK_KEYS)
             protocol = episode_protocol(root, episode)
             if (
@@ -222,7 +381,11 @@ class BcDataset:
         ):
             raise ValueError("Episode metadata/frame identity mismatch")
         state, action = canonical_vectors(info, np.asarray(table["observation.state"]), np.asarray(table["action"]))
-        prompts = stage_prompts(root, episode, length, tasks, table["task_index"], role)
+        provenance = None
+        if aligned:
+            prompts, provenance = aligned_prompts(root, episode, table, tasks)
+        else:
+            prompts = stage_prompts(root, episode, length, tasks, table["task_index"], role)
         weights = np.ones((length, 58), dtype=np.float32)
         limits = np.minimum(np.arange(length, 0, -1)[:, None], self.horizon) * np.ones((1, 58), dtype=np.int64)
         if role == "bc":
@@ -255,7 +418,11 @@ class BcDataset:
             # Independently cap the supplied bound at cleaning, intervention, stage and clock boundaries.
             boundaries = np.zeros(length, dtype=bool)
             boundaries[-1] = True
-            for key in ("dagger.clean_segment_id", "dagger.segment_id", "coarse_stage_index"):
+            for key in (
+                ("dagger.boundary", "dagger.intervention_id", "dagger.training_stage_id", "task_index")
+                if aligned
+                else ("dagger.clean_segment_id", "dagger.segment_id", "coarse_stage_index")
+            ):
                 values = np.asarray(table[key])
                 boundaries[:-1] |= values[1:] != values[:-1]
             boundaries[:-1] |= np.diff(stamps) > 50_000_000
@@ -268,6 +435,8 @@ class BcDataset:
             if np.any(mask & (limits == 0)):
                 raise ValueError("Positive supervision has zero valid horizon")
         result = {"state": state, "action": action, "weights": weights, "limits": limits, "prompt": prompts}
+        if aligned:
+            result.update(provenance=provenance, stamps=stamps)
         self._tables[index] = result
         if len(self._tables) > 32:
             self._tables.popitem(last=False)

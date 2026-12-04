@@ -111,6 +111,13 @@ function renderProtocol(){
   const cameraCount=selectable?Number($('video-views').value):protocol.cameras.length;
   const prompt=selectable?(global?protocol.global_prompt:protocol.stage_prompt):protocol.prompt;
   $('protocol').replaceChildren(node('div',`${cameraCount} 路 RGB · ${protocol.action_dim} 维动作 · 模型 ${protocol.model_action_dim} 维 · ${protocol.action_hz} Hz · 来源监督 ${protocol.actions}`),node('div',(global?'全局 Prompt：':'英文 prompt 示例：')+prompt));
+  if(protocol.bc_sources?.length){
+    $('protocol').append(node('div','BC 混训 · 固定 30Hz · 在采样策略中调整 demo / bc 权重，默认 7:3，5:5 为对照；比例按有效起点采样，不按包数。'));
+    for(const source of protocol.bc_sources){
+      const detail=source.role==='bc'?` · 原因 ${(source.reasons||[]).join(' / ')||'旧版'} · 接管 ${source.corrections??'未登记'} · 指令来源 ${(source.prompt_sources||[]).join(' / ')||'旧版控制上下文'}`:'';
+      $('protocol').append(node('div',`${source.role} · ${source.episodes} 个片段 · ${source.eligible_starts} 个有效起点${detail} · ${source.root}`));
+    }
+  }
   const current=key=>fields.get(key)?.input.value??initial[key], paper=paperAlgorithm();
   $('protocol').append(node('div',`${paper?'Paper 专用配置':'普通 π0.5'} · RTC 最大延迟 ${current('rtc_max_delay')} 步 · 动作监督 ${current('action_semantics')}`),node('div','统计资产：'+current('assets_dir')+'/'+current('asset_id')));
   if(paper)$('protocol').append(node('div',`Paper mode=${paper.mode} · beta=${paper.beta} · bundle SHA256=${paper.asset_sha256||'待计算'}`));
