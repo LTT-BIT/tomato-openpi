@@ -32,6 +32,8 @@ CHECK_PATHS=(
   src/openpi/training/current_rgb.py src/openpi/training/frame_cache.py
   src/openpi/training/dagger_bc.py src/openpi/models/pi0.py
   scripts/prepare_sharpa_bc.py tests/test_sharpa_dagger_bc.py
+  scripts/recap.py tests/test_recap.py src/openpi/models/recap_value.py
+  src/openpi/training/recap.py src/openpi/training/recap_head.py
   training_configs/experiments/tomato_sharpa/subtasks/sharpa_dagger_bc.py
   src/openpi/training/delta_paper.py src/openpi/training/delta_paper_stats.py
   src/openpi/training/delta_paper_ui.py src/openpi/training/delta_paper_experiment.py

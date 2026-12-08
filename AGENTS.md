@@ -1,5 +1,7 @@
 # 本仓库开发约定
 
+- 2026-12-08用户授权在`franka-sharpa-recap`开始RECAP训练开发。直接读取冻结`local01/v1-20261208`现有接管前0/人工纠偏1反馈，按UID/帧归并成整体行为质量目标，只使用一个标量Value Head，不扩展为四部位评价模型。Unknown不作负样本。V1/full/RECAP与原始数据均只读；Reward、Return及Advantage另存训练侧产物，方案见`training_configs/experiments/tomato_sharpa/recap/README.md`。当前不自动启动正式训练、不更新运行中的服务器共享checkout；验证后中文提交并推送对应GitHub分支。
+
 - 2026-11-20最新授权：本机将此分支整理为Sharpa番茄专用工程，统一按任务流程命名的入口和数据版本清单，移除Wuji/杯子/柠檬实验配置；验证后中文提交并推送GitHub。仅本机开发，禁止同步27/28共享checkout、冻结队列或部署；待训练结束后另行同步。旧数量命名模块只用于历史实验兼容，不再列入日常菜单。
 
 - 2026-11-20本轮用户授权：将误放Memory分支的6项通用训练改动迁到204条subtask分支，去除历史视觉依赖，完成本机验证与中文提交推送；Memory恢复5b5c350后验证。禁止更新27/28正在训练的共享checkout或三路冻结队列，不重启服务、不启动新训练；main/Fovea/FLASH/Mamba分支不改。
