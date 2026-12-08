@@ -666,6 +666,17 @@ def test_complete_intervention_named_cameras_and_seam_windows(mixture, views):
                     video.mux(packet)
             for packet in stream.encode():
                 video.mux(packet)
+    # Real converter stats contain scalar numeric flags with "image" in their names.
+    # LeRobot's image-name heuristic rejects these even though they are not RGB stats.
+    stats_path = root / "meta/episodes_stats.jsonl"
+    rows = [json.loads(line) for line in stats_path.read_text().splitlines()]
+    for row in rows:
+        row["stats"]["dagger.images_available"] = {"min": [1], "max": [1], "mean": [1], "std": [0], "count": [8]}
+    stats_path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    from lerobot.common.datasets.lerobot_dataset import LeRobotDatasetMetadata
+
+    with pytest.raises(ValueError, match=r"must be \(3,1,1\)"):
+        LeRobotDatasetMetadata("test/bc", root=root)
     checksums(root)
     data = replace(config.data.create(config.assets_dirs, config.model), video_views=views)
     source = BcDataset(data, 50, verify=True)

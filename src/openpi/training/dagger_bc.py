@@ -442,6 +442,8 @@ class BcDataset:
                 raise ValueError("BC source lacks successful MCAP format certification")
             if protocol.get("action_basis") != {"arms": "gateway_validated_target", "hands": "sdk_submitted_target"}:
                 raise ValueError("DAgger action targets must be absolute commanded positions")
+        availability = ("observation.interaction_available", "observation.interaction_valid")
+        columns += [key for key in availability if role == "bc" and key in info["features"]]
         table = pq.read_table(path, columns=columns).to_pydict()
         if (
             len(table["action"]) != length
@@ -507,6 +509,9 @@ class BcDataset:
             if np.any(mask & (limits == 0)):
                 raise ValueError("Positive supervision has zero valid horizon")
         result = {"state": state, "action": action, "weights": weights, "limits": limits, "prompt": prompts}
+        for key in availability:
+            if key in table:
+                result[key] = table[key]
         if aligned:
             result.update(provenance=provenance, stamps=stamps)
         self._tables[index] = result
@@ -537,7 +542,39 @@ class BcDataset:
 
     def __getitem__(self, index):
         ei, start = map(int, self.positions[index])
-        si, episode, _, _, _, _ = self.episodes[ei]
+        si, episode, _, _, role, _ = self.episodes[ei]
+        info = self.layout[si]["info"]
+        if role == "bc" and info.get("output_profile") == ALIGNED_PROFILE:
+            # The BC adapter owns vectors/statistics. LeRobot's aggregate_stats guesses
+            # image shapes from any key containing "image", including scalar DAgger flags.
+            # Read original RGB with the identical PyAV path, without loading unused stats.
+            from openpi.training.frame_cache import _PyAVReader
+
+            if si not in self._readers:
+                self._readers[si] = _PyAVReader()
+            root = Path(self.layout[si]["root"])
+            sample = self.vectors(index)
+            for canonical, actual in zip(CAMERAS[: self.data.video_views], self.cameras[si], strict=True):
+                path = root / info["video_path"].format(
+                    episode_chunk=episode // info.get("chunks_size", 1000), episode_index=episode, video_key=actual
+                )
+                frames = self._readers[si].read(path, [float(np.float32(start / info["fps"]))], 1e-4)
+                if frames is None:
+                    raise ValueError(f"Cannot decode exact BC RGB frame {start}: {path}")
+                sample[canonical] = frames.squeeze(0)
+            table = self._table(ei)
+            sample["observation.interaction_available"] = np.asarray(
+                next(
+                    (
+                        table[k][start]
+                        for k in ("observation.interaction_available", "observation.interaction_valid")
+                        if k in table
+                    ),
+                    True,
+                ),
+                dtype=bool,
+            ).reshape(())
+            return sample
         if si not in self._readers:
             from openpi.training.frame_cache import CachedLeRobotDataset
 

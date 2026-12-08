@@ -614,3 +614,5 @@ bash scripts/python.sh -m scripts.run_training "$MODULE" --check
 ```
 
 本版明确使用普通π0.5、RTC=0；不将RECAP结果字段当作BC标签，不接入advantage。T3／相关噪声和训练期RTC对部分监督窗口需要独立适配验证，当前入口拒绝这些组合。代码与CPU测试通过不等于209条真实混训包验收、完整模型多卡容量／吞吐或实机采摘评估通过。
+
+新版BC的原始RGB由掩码适配器按30Hz帧号直接解码，沿用相同PyAV取帧规则；不让LeRobot将 `dagger.images_available` 等数值标志误判为RGB统计。动作与state仍使用独立联合归一化，来源成品和统计文件只读保留。
