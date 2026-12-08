@@ -597,3 +597,131 @@ def test_aligned_bc_rejects_invalid_deliveries(mixture, tmp_path, bad):
     }
     with pytest.raises(ValueError, match=errors[bad]):
         BcDataset(data, 3, verify=True)
+
+
+def complete_intervention_package(root):
+    """A continuous control trace with explicit source seams and reset source rows."""
+    from openpi.training.dagger_bc import NAMED_CAMERAS
+
+    aligned_package(root)
+    info = json.loads((root / "meta/info.json").read_text())
+    # Rename streams on this synthetic fixture only; production datasets stay read-only.
+    for old, new in zip(CAMERAS[:3], NAMED_CAMERAS[:3], strict=True):
+        info["features"][new] = info["features"].pop(old)
+        (root / f"videos/chunk-000/{old}").rename(root / f"videos/chunk-000/{new}")
+    info["features"]["dagger.normal_segment_id"] = {"dtype": "int64", "shape": [1]}
+    json_write(root / "meta/info.json", info)
+    for ep in range(info["total_episodes"]):
+        path = root / f"data/chunk-000/episode_{ep:06d}.parquet"
+        table = pq.read_table(path)
+        weights = np.zeros((8, 58), np.float32)
+        weights[:, :29] = 1
+        changed = {
+            "dagger.action_mask": weights > 0,
+            "dagger.action_weight": weights,
+            "dagger.excluded": np.zeros(8, bool),
+            "dagger.boundary": np.zeros(8, np.int64),
+            "dagger.ownership": np.tile([2, 2, 1, 1], (8, 1)),
+            "source_timestamp_ns": np.arange(8, dtype=np.int64) * 33_333_333 + 1_000_000_000,
+        }
+        for key, values in changed.items():
+            table = table.set_column(table.schema.get_field_index(key), key, pa.array(values.tolist()))
+        # First seam has the same normal/control IDs and continuous time: the source map must still cap it.
+        table = table.append_column("dagger.normal_segment_id", pa.array([0, 0, 0, 0, 0, 0, 1, 1]))
+        pq.write_table(table, path)
+        path = root / f"processing/episode_{ep:06d}.json"
+        p = json.loads(path.read_text())
+        p.update(
+            bc_episode_unit="complete_intervention_v1",
+            parent_rows=[10, 11, 12, 13, 0, 1, 20, 21],
+            bc_source_segments=[
+                {"output_start": 0, "output_end": 4, "parent_episode_index": 0, "parent_rows": [10, 11, 12, 13]},
+                {"output_start": 4, "output_end": 6, "parent_episode_index": 1, "parent_rows": [0, 1]},
+                {"output_start": 6, "output_end": 8, "parent_episode_index": 2, "parent_rows": [20, 21]},
+            ],
+        )
+        json_write(path, p)
+    checksums(root)
+
+
+@pytest.mark.parametrize("views", [3, 4])
+def test_complete_intervention_named_cameras_and_seam_windows(mixture, views):
+    import av
+
+    from openpi.training.dagger_bc import NAMED_CAMERAS
+    from openpi.training.dagger_bc import source_cameras
+
+    config, _ = mixture
+    root = Path(config.data.lerobot_datasets[1].root)
+    complete_intervention_package(root)
+    # Encode distinct actual left/right/head images to catch swapped wrist mappings.
+    for key, value in zip(NAMED_CAMERAS[:3], [30, 90, 150], strict=True):
+        path = root / f"videos/chunk-000/{key}/episode_000000.mp4"
+        with av.open(str(path), "w") as video:
+            stream = video.add_stream("libx264", rate=30)
+            stream.width, stream.height, stream.pix_fmt = 64, 48, "yuv420p"
+            for _ in range(8):
+                frame = av.VideoFrame.from_ndarray(np.full((48, 64, 3), value, np.uint8), format="rgb24")
+                for packet in stream.encode(frame):
+                    video.mux(packet)
+            for packet in stream.encode():
+                video.mux(packet)
+    checksums(root)
+    data = replace(config.data.create(config.assets_dirs, config.model), video_views=views)
+    source = BcDataset(data, 50, verify=True)
+    assert source.report[1]["source_cameras"] == list(NAMED_CAMERAS[:views])
+    # All eight frames are eligible; each window stops at the next saved internal seam.
+    assert len(source) == 24
+    for frame, remaining in enumerate([4, 3, 2, 1, 2, 1, 2, 1]):
+        row = source.vectors(8 + frame)
+        assert np.count_nonzero(row["bc_action_weight"]) == remaining * 29
+        assert not row["bc_action_weight"][remaining:].any()
+        assert not row["action"][remaining:].any()
+    sample = source[8]
+    for key, value in zip(CAMERAS[:3], [30, 90, 150], strict=True):
+        assert np.asarray(sample[key]).mean() == pytest.approx(value / 255, abs=0.02)
+    assert not any(k in sample for k in NAMED_CAMERAS[:3])
+    # The original canonical demonstration stream is also readable in the same dataset.
+    assert np.asarray(source[0][CAMERAS[0]]).shape == (3, 48, 64)
+    info = json.loads((root / "meta/info.json").read_text())
+    info["features"].update({k: info["features"][v] for k, v in zip(CAMERAS[:3], NAMED_CAMERAS[:3], strict=True)})
+    with pytest.raises(ValueError, match="ambiguous"):
+        source_cameras(info, views)
+
+
+@pytest.mark.parametrize(
+    "bad", ["coverage", "rows", "parent", "identity", "unknown_unit", "missing_segments", "boundary", "normal", "clock"]
+)
+def test_complete_intervention_rejects_bad_source_maps(mixture, bad):
+    config, _ = mixture
+    root = Path(config.data.lerobot_datasets[1].root)
+    complete_intervention_package(root)
+    path = root / "processing/episode_000000.json"
+    p = json.loads(path.read_text())
+    if bad == "coverage":
+        p["bc_source_segments"][1]["output_start"] = 5
+    elif bad == "rows":
+        p["parent_rows"][4] = 999
+    elif bad == "parent":
+        p["bc_source_segments"][0]["parent_episode_index"] = -1
+    elif bad == "identity":
+        p["correction_uid"] = "different:1"
+    elif bad == "unknown_unit":
+        p["bc_episode_unit"] = "unknown"
+    elif bad == "missing_segments":
+        p["bc_source_segments"] = []
+    else:
+        table_path = root / "data/chunk-000/episode_000000.parquet"
+        table = pq.read_table(table_path)
+        key = {"boundary": "dagger.boundary", "normal": "dagger.normal_segment_id", "clock": "source_timestamp_ns"}[bad]
+        values = table[key].to_pylist()
+        if bad == "clock":
+            values[1:] = [v + 100_000_000 for v in values[1:]]
+        else:
+            values[1] = 999
+        table = table.set_column(table.schema.get_field_index(key), key, pa.array(values))
+        pq.write_table(table, table_path)
+    json_write(path, p)
+    checksums(root)
+    with pytest.raises(ValueError, match="BC"):
+        BcDataset(config.data.create(config.assets_dirs, config.model), 50, verify=True)

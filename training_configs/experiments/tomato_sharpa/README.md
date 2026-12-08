@@ -580,6 +580,10 @@ JAX_PLATFORMS=cpu CUDA_VISIBLE_DEVICES='' bash scripts/python.sh -m scripts.toma
 
 数据存储的116D示范state和canonical58 DAgger state按具名协议统一到左臂7、左手22、右臂7、右手22。动作来自真实下发的绝对目标；训练只对双臂做相对当前state的Delta，双手保持Absolute。三路／四路由清单固定，ROI是第四路图像。普通读取器发现DAgger掩码会拒绝读取，防止静默丢失监督约束。
 
+训练读取器在内存中将新版 `head / wrist_left / wrist_right / interaction` 映射为现有 `cam0 / cam2 / cam1 / interaction` 输入顺序；旧示范和旧BC命名继续支持，左右腕不按文件排序猜测。来源清单记录实际相机键；缺少一路或同时存在两套完整命名时拒绝读取。不重命名成品视频、不重写元数据或校验和。
+
+新版 `complete_intervention_v1` 每条episode表示一次完整接管，内部可包含多个 `bc_source_segments`。读取器逐段核对输出覆盖、父episode/行号、接管身份、控制/normal边界和源时钟；允许段间来源行号重置或跳跃，段内仍必须连续。动作窗口独立在每个来源段末尾截断，即使相邻段的时间和控制标签连续，也不跨段监督；未提供合法映射的非连续数据仍拒绝。harvest的subtask与英文Prompt保持不变。
+
 逐起点构建50步窗口，使用 `dagger.action_mask`、`dagger.action_weight` 和每个部位的 `dagger.max_horizon`；再次限制物理片段、清洗/控制边界、接管编号、训练指令及源时钟断档边界。全无效起点不采样，尾部补零且不监督。部分接管只训练有效部位，保持、恢复和被排除片段不会作为专家标签；无效标签在归一化后再次置零，也不进入模型的带噪动作输入。每样本loss为有效位置的加权误差之和除以有效位置数量，保留如0.3的置信度作用；再应用独立的分组Loss权重。默认分组Loss均为1。
 
 联合归一化从原始向量重新计算：state覆盖所有有效起点，action按实际Delta窗口的有效维度分别计算mean/std及分位数，记录逐维计数；采样比例和正数Loss权重不改变统计。不能复用旧204条、单独DAgger绝对动作统计或定位器使用的state统计。文件、掩码、阶段、顺序和代码绑定清单、统计及采样审计；checkpoint保留 `bc_norm_metadata.json`，完整optimizer/step和采样位置继续按原机制恢复。

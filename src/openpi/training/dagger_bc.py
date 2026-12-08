@@ -35,6 +35,12 @@ CAMERAS = (
     "observation.images.cam1",
     "observation.images.interaction",
 )
+NAMED_CAMERAS = (
+    "observation.images.head",
+    "observation.images.wrist_left",
+    "observation.images.wrist_right",
+    "observation.images.interaction",
+)
 MASK_KEYS = (
     "dagger.action_mask",
     "dagger.action_weight",
@@ -84,6 +90,18 @@ def canonical_vectors(info, state, action):
 def episode_protocol(root, episode):
     path = root / f"processing/episode_{episode:06d}/platform_protocol.json"
     return read(path if path.exists() else root / "meta/platform_protocol.json")
+
+
+def source_cameras(info, views):
+    """Resolve one explicit camera naming scheme in model order; never infer left/right."""
+    features = info["features"]
+    schemes = [keys for keys in (CAMERAS, NAMED_CAMERAS) if all(k in features for k in keys[:3])]
+    if len(schemes) != 1:
+        raise ValueError("Missing or ambiguous RGB camera naming scheme")
+    keys = schemes[0][:views]
+    if any(features.get(k, {}).get("dtype") != "video" for k in keys):
+        raise ValueError("Missing required RGB video stream")
+    return keys
 
 
 def verify_bc_package(root):
@@ -182,7 +200,6 @@ def aligned_prompts(root, episode, table, tasks):
         or provenance["intervention_id"] < 1
         or len(rows) != len(table["action"])
         or any(type(i) is not int or i < 0 for i in rows)
-        or np.any(np.diff(rows) != 1)
     ):
         raise ValueError("BC correction source mapping is missing or discontinuous")
     reason = provenance.get("reason_code")
@@ -227,6 +244,54 @@ def aligned_prompts(root, episode, table, tasks):
     return prompts, provenance
 
 
+def correction_boundaries(table, provenance):
+    """Validate source-piece coverage and return hard action-window boundaries."""
+    count = len(table["action"])
+    boundaries = np.zeros(count, dtype=bool)
+    rows = provenance["parent_rows"]
+    unit = provenance.get("bc_episode_unit")
+    if unit is None:
+        if "bc_source_segments" in provenance or np.any(np.diff(rows) != 1):
+            raise ValueError("BC source mapping requires explicit complete-intervention segments")
+        return boundaries
+    if unit != "complete_intervention_v1":
+        raise ValueError("Unknown BC episode unit")
+    if provenance["correction_uid"] != f"{provenance['source_episode_uid']}:{provenance['intervention_id']}":
+        raise ValueError("BC complete-intervention identity mismatch")
+    segments = provenance.get("bc_source_segments")
+    if not isinstance(segments, list) or not segments:
+        raise ValueError("Missing BC complete-intervention segments")
+    offset, parents = 0, []
+    stamps = np.asarray(table["source_timestamp_ns"])
+    for segment in segments:
+        start, stop = segment.get("output_start"), segment.get("output_end")
+        parent_rows = segment.get("parent_rows")
+        if (
+            type(start) is not int
+            or type(stop) is not int
+            or start != offset
+            or not start < stop <= count
+            or type(segment.get("parent_episode_index")) is not int
+            or segment["parent_episode_index"] < 0
+            or not isinstance(parent_rows, list)
+            or len(parent_rows) != stop - start
+            or any(type(i) is not int or i < 0 for i in parent_rows)
+            or np.any(np.diff(parent_rows) != 1)
+        ):
+            raise ValueError("Invalid BC source segment coverage/mapping")
+        for key in ("dagger.boundary", "dagger.normal_segment_id"):
+            if key in table and len(set(table[key][start:stop])) != 1:
+                raise ValueError("BC source segment crosses a control/normal boundary")
+        if np.any(np.diff(stamps[start:stop]) > 50_000_000):
+            raise ValueError("BC source segment crosses a source-clock gap")
+        boundaries[stop - 1] = True
+        parents.extend(parent_rows)
+        offset = stop
+    if offset != count or parents != rows:
+        raise ValueError("Incomplete BC source segment coverage/mapping")
+    return boundaries
+
+
 def stage_prompts(root, episode, count, tasks, task_ids, role):
     paths = (
         root / f"annotations/subtasks/coarse/episode_{episode:06d}.json",
@@ -268,6 +333,7 @@ class BcDataset:
         self.episodes = []
         self._tables = OrderedDict()
         self._readers = {}
+        self.cameras = []
         ids, positions = [], []
         self.report = []
         delivered_frames = set()
@@ -275,8 +341,8 @@ class BcDataset:
             root, info = Path(item["root"]), item["info"]
             if info.get("codebase_version") != "v2.1" or info["fps"] != 30:
                 raise ValueError("BC mixing requires LeRobot v2.1 at 30Hz")
-            if any(info["features"].get(k, {}).get("dtype") != "video" for k in CAMERAS[: data.video_views]):
-                raise ValueError("Missing required RGB video stream")
+            cameras = source_cameras(info, data.video_views)
+            self.cameras.append(cameras)
             if role == "bc" and verify:
                 verify_bc_package(root)
             has_masks = any(k.startswith("dagger.") for k in info["features"])
@@ -298,7 +364,7 @@ class BcDataset:
                 )
                 ei = len(self.episodes)
                 self.episodes.append((si, ep, path, row["length"], role, tasks))
-                for camera in CAMERAS[: data.video_views]:
+                for camera in cameras:
                     video = root / info["video_path"].format(
                         episode_chunk=ep // info.get("chunks_size", 1000), episode_index=ep, video_key=camera
                     )
@@ -334,6 +400,7 @@ class BcDataset:
                     "prompt_sources": sorted(prompt_sources),
                     "source_recordings": len(source_uids),
                     "corrections": len(corrections),
+                    "source_cameras": list(cameras),
                 }
             )
         self.positions = np.asarray(positions, dtype=np.int64)
@@ -353,6 +420,8 @@ class BcDataset:
         if aligned:
             aligned_protocol(root, info)
             columns += list(ALIGNED_KEYS)
+            if "dagger.normal_segment_id" in info["features"]:
+                columns.append("dagger.normal_segment_id")
         elif role == "bc":
             columns += list(MASK_KEYS)
             protocol = episode_protocol(root, episode)
@@ -417,9 +486,12 @@ class BcDataset:
             limits = np.minimum(limits, np.repeat(maximum, PARTS, axis=1))
             # Independently cap the supplied bound at cleaning, intervention, stage and clock boundaries.
             boundaries = np.zeros(length, dtype=bool)
+            if aligned:
+                boundaries |= correction_boundaries(table, provenance)
             boundaries[-1] = True
             for key in (
                 ("dagger.boundary", "dagger.intervention_id", "dagger.training_stage_id", "task_index")
+                + (("dagger.normal_segment_id",) if "dagger.normal_segment_id" in table else ())
                 if aligned
                 else ("dagger.clean_segment_id", "dagger.segment_id", "coarse_stage_index")
             ):
@@ -482,6 +554,9 @@ class BcDataset:
                 meta.info = {**meta.info, "features": {k: v for k, v in meta.features.items() if k != CAMERAS[3]}}
         offset = sum(row["length"] for row in self.layout[si]["episodes"] if row["episode_index"] < episode)
         sample = dict(self._readers[si][offset + start])
+        for canonical, actual in zip(CAMERAS[: self.data.video_views], self.cameras[si], strict=True):
+            if actual != canonical:
+                sample[canonical] = sample.pop(actual)
         sample.update(self.vectors(index))
         # Exported ROI is present even when its localization quality is low.
         sample["observation.interaction_available"] = np.asarray(
