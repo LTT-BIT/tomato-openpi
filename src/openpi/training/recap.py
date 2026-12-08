@@ -395,6 +395,7 @@ def export_advantage(target_root, prediction_path, output):
     pq.write_table(table, output / "advantage.parquet", compression="zstd")
     report = {
         "schema": "recap-scalar-advantage-v1",
+        "source_manifest_sha256": metadata["source_manifest_sha256"],
         "targets_sha256": metadata["targets_sha256"],
         "checkpoint_sha256": prediction_meta["checkpoint_sha256"],
         "threshold": 0,

@@ -18,10 +18,27 @@ from openpi.training.recap import read_feedback
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "command", choices=["audit", "prepare", "targets", "train-quality", "train-value", "score", "advantage"]
+        "command",
+        choices=[
+            "audit",
+            "prepare",
+            "targets",
+            "train-quality",
+            "train-value",
+            "score",
+            "advantage",
+            "extract-features",
+        ],
     )
     parser.add_argument("--v1")
     parser.add_argument("--features")
+    parser.add_argument("--params")
+    parser.add_argument("--model-spec")
+    parser.add_argument("--norm-file")
+    parser.add_argument("--source-map")
+    parser.add_argument("--selection")
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--extraction-batch-size", type=int, default=4)
     parser.add_argument("--feedback")
     parser.add_argument("--targets")
     parser.add_argument("--predictions")
@@ -36,6 +53,7 @@ def main():
     args = parser.parse_args()
     requirements = {
         "audit": ["v1"],
+        "extract-features": ["v1", "params", "model_spec", "norm_file", "output"],
         "prepare": ["v1", "output"],
         "targets": ["v1", "feedback", "output", "recipe"],
         "train-quality": ["features", "feedback", "output"],
@@ -46,8 +64,22 @@ def main():
     for key in requirements[args.command]:
         if not getattr(args, key):
             parser.error(f"{args.command} requires --{key}")
-    if args.command in ("train-quality", "train-value"):
-        from openpi.training.recap_head import fit_head  # noqa: PLC0415 -- keep audit free of JAX
+    if args.command == "extract-features":
+        from openpi.training.recap_features import extract_features
+
+        report = extract_features(
+            args.v1,
+            args.params,
+            args.model_spec,
+            args.norm_file,
+            args.output,
+            source_map=json.loads(Path(args.source_map).read_text()) if args.source_map else None,
+            selection=args.selection,
+            batch_size=args.extraction_batch_size,
+            resume=args.resume,
+        )
+    elif args.command in ("train-quality", "train-value"):
+        from openpi.training.recap_head import fit_head
 
         report = fit_head(
             args.features,
@@ -61,7 +93,7 @@ def main():
             initialize_head=args.initialize_head,
         )
     elif args.command == "score":
-        from openpi.training.recap_head import score_head  # noqa: PLC0415 -- optional training runtime
+        from openpi.training.recap_head import score_head
 
         report = score_head(args.features, args.checkpoint, args.output)
     elif args.command == "prepare":

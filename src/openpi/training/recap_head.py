@@ -63,6 +63,33 @@ def save_features(path, features, uids, frames, *, source_manifest_sha256, backb
 
 def load_features(path):
     path = Path(path)
+    if path.is_dir():
+        metadata = json.loads((path / "metadata.json").read_text())
+        proof = json.loads((path / "_SUCCESS").read_text())
+        if (
+            metadata.get("schema") != "recap-observation-features-v2"
+            or proof.get("metadata_sha256") != digest(path / "metadata.json")
+            or metadata.get("conditioned") is not False
+            or metadata.get("inputs") != FEATURE_INPUTS
+            or metadata.get("frozen_backbone") is not True
+        ):
+            raise ValueError("Incomplete or incompatible observation cache")
+        for name in ("features.npy", "episode_uid.npy", "source_frame_index.npy", "source_proof.json"):
+            if metadata["files"].get(name) != digest(path / name):
+                raise ValueError("Observation cache payload changed")
+        features = np.load(path / "features.npy", mmap_mode="r")
+        uids = np.load(path / "episode_uid.npy", allow_pickle=False)
+        frames = np.load(path / "source_frame_index.npy", allow_pickle=False)
+        if (
+            features.ndim != 2
+            or features.shape[0] != metadata["rows"]
+            or len(uids) != len(features)
+            or frames.shape != uids.shape
+            or not np.isfinite(features).all()
+            or len(set(zip(uids, frames, strict=True))) != len(frames)
+        ):
+            raise ValueError("Invalid observation cache rows")
+        return features, uids, frames, metadata
     metadata = json.loads(path.with_suffix(".json").read_text())
     if (
         metadata.get("schema") != "recap-observation-features-v1"
@@ -101,7 +128,7 @@ def fit_head(
     An explicit command is required to train; audit/prepare never call this.
     The final artifact includes head + optimizer + RNG/step state and provenance.
     """
-    import wandb  # noqa: PLC0415 -- scoring does not initialize training tracking
+    import wandb
 
     feedback_root, output = Path(feedback_root), Path(output)
     if output.exists():
@@ -181,8 +208,8 @@ def fit_head(
     if initialize_head is not None:
         initial_root = Path(initialize_head)
         initial_config = json.loads((initial_root / "config.json").read_text())
-        for key in ("source_manifest_sha256", "backbone_sha256", "norm_sha256", "inputs"):
-            if initial_config[key] != metadata[key]:
+        for key in ("source_manifest_sha256", "backbone_sha256", "norm_sha256", "inputs", "preprocessing_sha256"):
+            if initial_config.get(key) != metadata.get(key):
                 raise ValueError("Head initialization identity differs")
         if initial_config["seed"] != seed:
             raise ValueError("Keep the same UID split seed across head stages")
@@ -267,8 +294,8 @@ def score_head(feature_path, checkpoint_root, output):
         raise FileExistsError("Scores need a new .parquet path")
     x, uids, frames, metadata = load_features(feature_path)
     config = json.loads((checkpoint_root / "config.json").read_text())
-    for key in ("source_manifest_sha256", "backbone_sha256", "norm_sha256", "inputs"):
-        if config[key] != metadata[key]:
+    for key in ("source_manifest_sha256", "backbone_sha256", "norm_sha256", "inputs", "preprocessing_sha256"):
+        if config.get(key) != metadata.get(key):
             raise ValueError(f"Inference feature identity differs: {key}")
     if config.get("published_root") and output.resolve().is_relative_to(Path(config["published_root"]).resolve()):
         raise ValueError("Score output must be outside published datasets")

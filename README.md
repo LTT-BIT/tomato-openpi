@@ -289,4 +289,4 @@ GitLab 自动验证目前暂停。本地代码检查命令为 `bash scripts/chec
 
 ## RECAP 整体行为质量训练
 
-`franka-sharpa-recap` 使用冻结 V1 中已生成的接管前0、人工纠偏1反馈，归并为每帧一个整体行为质量目标，只训练一个标量Head。Unknown不作负样本。只读数据适配、质量训练、Reward/Return目标、Value回归及Advantage导出使用独立 `scripts.recap` 入口；配置、实际字段、标签数量及正式训练前置条件见 [RECAP训练说明](training_configs/experiments/tomato_sharpa/recap/README.md)。当前未启动正式训练。
+`franka-sharpa-recap` 使用冻结 V1 中已生成的接管前0、人工纠偏1反馈，归并为每帧一个整体行为质量目标，只训练一个标量Head。Unknown不作负样本。只读数据适配、实际VLA特征缓存（含断点续提）、质量训练、Reward/Return目标、Value回归及Advantage导出使用独立 `scripts.recap` 入口；整体优势条件已接入原生JAX/FSDP策略路径。`scripts.recap_simulation` 提供有明确样本上限的真实VLA离线链路诊断。配置、字段和验收范围见 [RECAP训练说明](training_configs/experiments/tomato_sharpa/recap/README.md)。当前未启动正式训练。

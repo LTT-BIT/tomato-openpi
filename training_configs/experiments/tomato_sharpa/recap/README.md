@@ -32,7 +32,11 @@
 
 **第二阶段：反馈回报Value。** 使用同一Head结构，以第一阶段参数初始化，再用Return目标做Huber回归。导出`expected_return`，此时输出才具有累计回报的Value含义。阶段切换后单独保存checkpoint和目标版本。没有并行的部位Head，也没有把0/1分类输出直接代入Bellman公式。
 
-冻结特征缓存绑定UID/帧号、V1 manifest、骨干权重SHA和状态归一化SHA。`save_features`只接收当前观测编码结果；正式特征提取时还需调用工程已有模型加载及预处理。训练器会核对缓存与反馈身份，保存Head、优化器、采样RNG/step、实际英文prompt、实验名、归一化指纹及本地/W&B offline日志。
+`scripts.recap extract-features` 已接通实际 Orbax 权重、V1 图像/状态引用、相机映射、归一化、严格分词及冻结视觉语言编码。模型结构必须与完整权重一致，LoRA 权重不能被丢弃或随机补齐。缓存绑定 UID/帧号、V1 manifest、全部骨干权重、tokenizer、预处理及统计 SHA；策略条件不进入 Value 特征。
+
+默认提取全部 V1 帧；显式 `--selection` 只提取 UID/帧号清单，并标记为 `diagnostic-subset`。v2 缓存使用 `features.npy` 内存映射文件，逐批落盘、记录 chunk 哈希与进度，`--resume` 验证既有块后继续；同目录排他锁禁止并发写入。只有最终 `_SUCCESS` 校验通过的缓存可进入 Head 训练。源文件只读；`--source-map` 可把原路径映射到内容哈希一致的本机只读副本，不改写 V1 中的原始引用。
+
+训练器读取 v2 缓存时保留内存映射，核对缓存与反馈身份，保存 Head、优化器、采样 RNG/step、实际英文 prompt、实验名、归一化指纹及本地/W&B offline 日志。
 
 ## Reward → Return → Value → Advantage
 
@@ -63,7 +67,11 @@ A_t = sum(k=0..n-1, gamma**k * r_(t+k)) + gamma**n * V_(t+n) - V_t
 
 默认50步，在30Hz下约1.67秒。遇真实终点时去掉后继Value；遇断口、F04、未知尾部或不完整窗口则按有效性屏蔽，不跨UID bootstrap。输出`advantage`、`advantage_valid`、`improvement_condition=(advantage>0)`；分类阶段checkpoint不能生成Advantage。
 
-后续策略训练将该**整体标量条件**加入prompt/prefix，以原有动作监督掩码训练普通流匹配损失，推理使用正条件。负条件表示该行为的训练上下文，不能把动作loss取负或把正标签扩写为58维专家动作真值。人工纠偏的质量标签与模型Advantage分别留存。本轮不修改既有BC训练默认行为；策略条件接入是后续工程步骤。
+策略训练已通过 `RecapPolicyDataset` 接入现有 `data_loader`、`scripts.train` 原生 JAX/FSDP 优化器及可复现采样路径。整帧条件进入任务文本：`Behavior quality: positive. <task>` 或 `Behavior quality: negative. <task>`；训练与推理共用同一拼接及分词函数，超过 token 预算明确报错。推理 API `conditioned_actions` 默认使用正条件，返回规范58维目标，不发送机器人指令。
+
+动作监督直接沿用 full 包现有的 `recap.action_mask/action_weight/max_horizon`，兼容旧 `dagger.*` 命名；同一全局条件不会制造缺失的动作真值。动作窗口在物理末尾、源时钟断口、既有阶段/接管边界及维度无效区间停止。负条件仍使用正常的非负流匹配损失。Unknown 不补成负条件。人工纠偏标签和模型 Advantage 分别留存。
+
+正式策略配置 `training_configs.experiments.tomato_sharpa.recap.policy` 只接受已绑定 V1 的模型 Advantage 产物。`local-feedback` 入口只供离线诊断，正式 preflight 会拒绝。原 BC 默认训练入口保持原行为。
 
 [RECAP原论文](https://arxiv.org/html/2511.14759v1#S4)提供价值估计、n-step advantage与优势条件策略的框架。本实验采用局部接管反馈奖励和单标量Head；论文的任务时间奖励与201档分布价值属于其具体实现。当前代码和产物应按本实验目标命名，不声称复现论文全部配置。
 
@@ -77,22 +85,57 @@ RECIPE=training_configs/experiments/tomato_sharpa/recap/v1.json
 bash scripts/python.sh -m scripts.recap audit --v1 "$V1"
 bash scripts/python.sh -m scripts.recap prepare --v1 "$V1" --output .cache/recap/feedback-v1
 
-# 先用已加载π0.5和既有预处理调用encode_observation，
-# 再以save_features保存features.npz及绑定元数据；完整Value/Advantage阶段需覆盖全部UID/帧。
+# VLA_PARAMS、NORM_FILE 指向实际匹配权重的只读资产；LoRA须使用匹配模型结构。
+MODEL_SPEC=training_configs/experiments/tomato_sharpa/recap/model.example.json
+bash scripts/python.sh -m scripts.recap extract-features --v1 "$V1" \
+  --params "$VLA_PARAMS" --model-spec "$MODEL_SPEC" --norm-file "$NORM_FILE" \
+  --output .cache/recap/features-v2 --extraction-batch-size 2
+# 中断后在相同参数和输出目录加 --resume；不提供 --selection 才是全量范围。
 bash scripts/python.sh -m scripts.recap train-quality \
-  --features .cache/recap/features.npz --feedback .cache/recap/feedback-v1 \
+  --features .cache/recap/features-v2 --feedback .cache/recap/feedback-v1 \
   --output checkpoints/recap/quality-v1
 
 bash scripts/python.sh -m scripts.recap targets --v1 "$V1" \
   --feedback .cache/recap/feedback-v1 --recipe "$RECIPE" --output .cache/recap/targets-v1
 bash scripts/python.sh -m scripts.recap train-value \
-  --features .cache/recap/features.npz --feedback .cache/recap/feedback-v1 \
+  --features .cache/recap/features-v2 --feedback .cache/recap/feedback-v1 \
   --targets .cache/recap/targets-v1 --initialize-head checkpoints/recap/quality-v1 \
   --output checkpoints/recap/value-v1
-bash scripts/python.sh -m scripts.recap score --features .cache/recap/features.npz \
+bash scripts/python.sh -m scripts.recap score --features .cache/recap/features-v2 \
   --checkpoint checkpoints/recap/value-v1 --output .cache/recap/value-v1.parquet
 bash scripts/python.sh -m scripts.recap advantage --targets .cache/recap/targets-v1 \
   --predictions .cache/recap/value-v1.parquet --output .cache/recap/advantage-v1
 ```
 
-当前验收范围：V1实际标签只读校验、适配器、单Head训练/保存恢复评分、Reward/Return与Advantage数值及合成端到端链路。尚未生成完整预训练VLA真实特征缓存，未运行正式140条Value训练或策略训练，未验证GPU容量、训练效果或实机表现。正式训练需先完成真实特征缓存及对应训练资产验收。checkpoint保存优化器和采样状态；本入口当前拒绝覆盖已有实验，尚不提供CLI续训。
+## 策略 release 与只检查入口
+
+`PI05_RECAP_POLICY_RELEASE` 指向训练侧新建的 JSON，schema 为 `recap-policy-release-v1`，必须明确包含：
+
+- `v1_root`、`advantage_root`、`advantage_metadata_sha256`；
+- `params`（Orbax params目录）、`params_sha256`（`checkpoint_identity` 计算的完整权重指纹）；
+- `model_spec`、`model_spec_sha256`、`norm_file`、`norm_sha256`；
+- `experiment`、`batch_size`、`fsdp_devices`、`num_train_steps`，及可选 `source_map_file`。
+
+发布 JSON 绑定的模型/统计/Advantage 变化时直接拒绝；权重加载再次严格核对完整叶子集合、形状和 LoRA。checkpoint 保存正条件协议及原统计文件。只检查命令不会开训：
+
+```bash
+PI05_RECAP_POLICY_RELEASE=/path/to/new/policy-release.json \
+  bash scripts/python.sh -m scripts.run_training \
+  training_configs.experiments.tomato_sharpa.recap.policy --check --wandb-mode offline
+```
+
+当前原生入口使用 `epoch_shuffle` 和 `num_workers=0`，继承现有 checkpoint/optimizer/采样位置恢复与 FSDP。正式训练仍需用户另行启动。
+
+## 离线链路仿真
+
+```bash
+bash scripts/python.sh -m scripts.recap_simulation --v1 "$V1" \
+  --features /path/to/diagnostic-subset-cache --params "$VLA_PARAMS" \
+  --model-spec "$MODEL_SPEC" --norm-file "$NORM_FILE" --output .cache/recap/new-simulation
+```
+
+仿真显式限制为 2～64 个真实帧：验证实际 VLA 编码与缓存直接重算一致、单标量 Head 的8步独立诊断更新及保存恢复、同噪声下正/负条件实际进入 VLA 并输出有限50×58动作、真实既有动作掩码下的非零前向损失。正式策略权重的优化器更新次数为0；原数据与预训练权重均复核不变。该流程不启动完整 Value/策略训练，不连接机器人。
+
+本轮本机 RTX 5090 验证使用16帧 V1 真实样本及本机已有 canonical58 LoRA checkpoint（tier_a_b1_20hz/20000），其自有统计与结构均绑定指纹。这个历史权重只用于工程链路验证；不是本轮已训练出的 RECAP 模型。生成的是明确标记的16帧验证缓存，626,481帧全量提取尚未执行。完整缓存功能、原生策略数据/优化器路径和条件推理已有针对性验收；训练效果、GPU正式训练容量、物理闭环及任务成功率尚未验证。
+
+仿真的 `report.json`、诊断 Head 和动作数组保存在独立 `.cache/recap/` 下，不进入 Git。Head 的正式训练入口保存优化器和采样状态，仍拒绝覆盖已有实验；Head CLI 续训尚未开放。

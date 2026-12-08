@@ -300,6 +300,10 @@ def create_torch_dataset(
     sampling_mode: str = "legacy",
 ) -> Dataset:
     """Create a dataset for training."""
+    if getattr(data_config, "recap_policy", False):
+        from openpi.training.recap_policy import RecapPolicyDataset
+
+        return RecapPolicyDataset(data_config, model_config)
     if getattr(data_config, "dagger_bc", False):
         from openpi.training.dagger_bc import BcDataset
 
@@ -438,6 +442,10 @@ def create_rlds_dataset(
 
 def transform_dataset(dataset: Dataset, data_config: _config.DataConfig, *, skip_norm_stats: bool = False) -> Dataset:
     """Transform the dataset by applying the data transforms."""
+    if getattr(data_config, "recap_policy", False):
+        if skip_norm_stats:
+            raise ValueError("RECAP policy batches bind explicit normalization")
+        return dataset  # Owns shared strict tokenization, normalization and masks.
     norm_stats = {}
     if data_config.repo_id != "fake" and not skip_norm_stats:
         if data_config.norm_stats is None:

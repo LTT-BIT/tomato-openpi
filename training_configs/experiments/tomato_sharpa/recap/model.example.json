@@ -1,0 +1,15 @@
+{
+  "model": {
+    "pi05": true,
+    "action_dim": 58,
+    "action_horizon": 50,
+    "max_token_len": 256,
+    "paligemma_variant": "gemma_2b",
+    "action_expert_variant": "gemma_300m",
+    "image_keys": ["base_0_rgb", "left_wrist_0_rgb", "right_wrist_0_rgb", "interaction_0_rgb"],
+    "dtype": "bfloat16",
+    "rtc_max_delay": 0
+  },
+  "use_quantile_norm": true,
+  "delta_arms": true
+}

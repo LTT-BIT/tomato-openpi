@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import os
 
@@ -17,9 +18,13 @@ class PaligemmaTokenizer:
 
         path = download.maybe_download("gs://big_vision/paligemma_tokenizer.model", gs={"token": "anon"})
         with path.open("rb") as f:
-            self._tokenizer = sentencepiece.SentencePieceProcessor(model_proto=f.read())
+            model_proto = f.read()
+            self.model_sha256 = hashlib.sha256(model_proto).hexdigest()
+            self._tokenizer = sentencepiece.SentencePieceProcessor(model_proto=model_proto)
 
-    def tokenize(self, prompt: str, state: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    def tokenize(
+        self, prompt: str, state: np.ndarray | None = None, *, reject_truncation: bool = False
+    ) -> tuple[np.ndarray, np.ndarray]:
         cleaned_text = prompt.strip().replace("_", " ").replace("\n", " ")
         if state is not None:
             # This is the Pi05 format, where the state is part of the discrete language input.
@@ -32,6 +37,8 @@ class PaligemmaTokenizer:
             # tokenize "\n" separately as the "start of answer" token
             tokens = self._tokenizer.encode(cleaned_text, add_bos=True) + self._tokenizer.encode("\n")
         tokens_len = len(tokens)
+        if reject_truncation and tokens_len > self._max_len:
+            raise ValueError(f"Prompt/state token length {tokens_len} exceeds {self._max_len}")
         if tokens_len < self._max_len:
             padding = [False] * (self._max_len - tokens_len)
             mask = [True] * tokens_len + padding
