@@ -290,3 +290,14 @@ GitLab 自动验证目前暂停。本地代码检查命令为 `bash scripts/chec
 ## RECAP 整体行为质量训练
 
 `franka-sharpa-recap` 使用冻结 V1 中已生成的接管前0、人工纠偏1反馈，归并为每帧一个整体行为质量目标，只训练一个标量Head。Unknown不作负样本。只读数据适配、实际VLA特征缓存（含断点续提）、质量训练、Reward/Return目标、Value回归及Advantage导出使用独立 `scripts.recap` 入口；整体优势条件已接入原生JAX/FSDP策略路径。`scripts.recap_simulation` 提供有明确样本上限的真实VLA离线链路诊断。配置、字段和验收范围见 [RECAP训练说明](training_configs/experiments/tomato_sharpa/recap/README.md)。当前未启动正式训练。
+
+
+## Local RECAP：标准 LeRobot 数据入口
+
+`franka-sharpa-recap` 的1秒、2秒数据统一为LeRobot v2.1，正式路径为
+`/mnt/data/train_platform/datasets/tomato_sharpa/normal/dagger/RECAP/local/{1.0s/v1-20261208,2.0s/af651f91e7d8ecbc84d6}`。
+使用 `openpi.training.local_recap.LocalRecapDataConfig` 配置显式本地 `LeRobotDatasetSpec`，交给原 `create_torch_data_loader`；不再为这些数据实现独立的V1读取器。该配置沿用原图像/向量变换和模型归一化资产，只适配标签字段与掩码。
+
+Batch仍为 `(observation, actions, loss_weight, action_weight)`；`batch.recap_supervision` 提供 `(B,)` 的 `quality_label/quality_known/quality_conflict` 及58D动作掩码/Horizon。Value保持一个整体标量头，原部位反馈仅留在磁盘溯源，不作为Value输入。Unknown为NaN且known=false，不能当Negative；原归并函数 `recap.global_feedback` 保持不变。视频链接复用normal/full，禁止删除源视频。
+
+本次只完成标准数据读取与Batch验收，未更改Value Head、奖励/优势算法或启动训练。加载检查可显式 `skip_norm_stats=True`；正式训练仍使用原模型规格、归一化与手臂Delta配置。

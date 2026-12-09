@@ -132,6 +132,8 @@ class DataConfig:
     action_hz: float | None = None
     # Optional explicit LeRobot video decoder (for example, "pyav").
     video_backend: str | None = None
+    # Standard LeRobot Local RECAP columns, with mask-aware supervision passthrough.
+    recap_local: bool = False
 
     # Only used for RLDS data loader (ie currently only used for DROID).
     rlds_data_dir: str | None = None

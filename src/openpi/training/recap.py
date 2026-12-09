@@ -32,14 +32,29 @@ def verify_v1(root):
     proof = json.loads((root / "_SUCCESS").read_text())
     if proof.get("manifest_sha256") != digest(manifest):
         raise ValueError("V1 completion proof does not match manifest")
-    if json.loads((root / "meta/info.json").read_text()).get("schema") != V1_SCHEMA:
+    info = json.loads((root / "meta/info.json").read_text())
+    if info.get("schema") != V1_SCHEMA:
         raise ValueError("Expected frozen local01-evidence-v1")
     seen = set()
     for item in json.loads(manifest.read_text())["files"]:
         path = root / item["path"]
-        if path.is_symlink() or not path.resolve().is_relative_to(root) or item["path"] in seen:
+        linked_video = info.get("local_recap_format") == "local-recap-lerobot-v1" and "target" in item
+        if Path(item['path']).is_absolute() or '..' in Path(item['path']).parts:
+            raise ValueError('Unsafe Local RECAP path')
+        if item["path"] in seen or not path.absolute().is_relative_to(root):
             raise ValueError("Unsafe or duplicate V1 manifest entry")
         seen.add(item["path"])
+        if linked_video:
+            if not path.is_symlink() or str(path.resolve()) != item['target'] or not item['path'].startswith('videos/'):
+                raise ValueError('Invalid Local RECAP video link')
+            source_manifest=Path(item['source_manifest'])
+            if digest(source_manifest)!=item['source_manifest_sha256'] or path.stat().st_size!=item['size']:
+                raise ValueError('Linked source publication changed')
+            entries={name:sha for sha,name in (l.split('  ',1) for l in source_manifest.read_text().splitlines())}
+            if entries.get(item['source_relative'])!=item['sha256']:raise ValueError('Linked video identity changed')
+            continue
+        if path.is_symlink() or not path.resolve().is_relative_to(root):
+            raise ValueError('Unsafe Local RECAP payload')
         if path.stat().st_size != item["size"] or digest(path) != item["sha256"]:
             raise ValueError(f"V1 payload changed: {item['path']}")
     if not {LABELS, CANDIDATES, VALUE_INDEX, "meta/info.json", "meta/protocol.json"} <= seen:
