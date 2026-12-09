@@ -295,9 +295,11 @@ GitLab 自动验证目前暂停。本地代码检查命令为 `bash scripts/chec
 ## Local RECAP：标准 LeRobot 数据入口
 
 `franka-sharpa-recap` 的1秒、2秒数据统一为LeRobot v2.1，正式路径为
-`/mnt/data/train_platform/datasets/tomato_sharpa/normal/dagger/RECAP/local/{1.0s/v1-20261208,2.0s/af651f91e7d8ecbc84d6}`。
+`/mnt/data/train_platform/datasets/tomato_sharpa/normal/dagger/RECAP/local/{1.0s/v1-20261208,2.0s/v1-20261209}`。
 使用 `openpi.training.local_recap.LocalRecapDataConfig` 配置显式本地 `LeRobotDatasetSpec`，交给原 `create_torch_data_loader`；不再为这些数据实现独立的V1读取器。该配置沿用原图像/向量变换和模型归一化资产，只适配标签字段与掩码。
 
 Batch仍为 `(observation, actions, loss_weight, action_weight)`；`batch.recap_supervision` 提供 `(B,)` 的 `quality_label/quality_known/quality_conflict` 及58D动作掩码/Horizon。Value保持一个整体标量头，原部位反馈仅留在磁盘溯源，不作为Value输入。Unknown为NaN且known=false，不能当Negative；原归并函数 `recap.global_feedback` 保持不变。视频链接复用normal/full，禁止删除源视频。
 
 本次只完成标准数据读取与Batch验收，未更改Value Head、奖励/优势算法或启动训练。加载检查可显式 `skip_norm_stats=True`；正式训练仍使用原模型规格、归一化与手臂Delta配置。
+
+Local RECAP版本目录统一使用`窗口/vN-YYYYMMDD`（北京时间）；新版本递增，相同生成指纹复用，指纹留在metadata。2秒正式入口为`RECAP/local/2.0s/v1-20261209`，catalog.json记录当前位置；目录重命名不改变数据manifest。
