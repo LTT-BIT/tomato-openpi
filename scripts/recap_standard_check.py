@@ -22,6 +22,7 @@ from openpi.training import data_loader
 from openpi.training.local_recap import AdvantageCondition
 from openpi.training.local_recap import LocalRecapDataConfig
 from openpi.training.local_recap import PreserveLocalSupervision
+from openpi.training.recap import RewardConfig
 from openpi.training.recap import digest
 from openpi.training.recap import export_advantage
 from openpi.training.recap import verify_v1
@@ -30,8 +31,11 @@ from openpi.training.recap_dataset import published_tree
 from openpi.training.recap_features import checkpoint_identity
 from openpi.training.recap_features import load_backbone
 from openpi.training.recap_head import load_features
+from openpi.training.recap_head import predict_head
 from openpi.training.recap_inputs import observation_batch
 from openpi.training.recap_policy import policy_loss
+from openpi.training.recap_td import read_td
+from openpi.training.recap_td import targets_from_values
 
 
 def check(args):
@@ -63,15 +67,31 @@ def check(args):
     returns = np.asarray(targets["return_target"], np.float32)
     known = np.asarray(feedback["quality_known"], bool)
     ids = np.concatenate([np.flatnonzero(known & (quality == c))[:32] for c in (0, 1)])
-    return_ids = np.flatnonzero(np.isfinite(returns))[:64]
+    td = (
+        read_td(targets, RewardConfig(**target_meta["reward_config"]))
+        if target_meta.get("target_mode") == "nstep_td"
+        else None
+    )
+    if td is not None:
+        returns = targets_from_values(td, np.zeros(len(x))).astype(np.float32)
+        return_ids = np.concatenate([np.flatnonzero(td.valid & (quality == c))[:32] for c in (0, 1)])
+    else:
+        return_ids = np.flatnonzero(np.isfinite(returns))[:64]
     if len(ids) != 64 or len(return_ids) != 64:
         raise ValueError("Need bounded real quality/return probes")
     head = ScalarValueHead(x.shape[1], rngs=nnx.Rngs(0))
     optimizer = nnx.Optimizer(head, optax.adam(1e-4))
     update = nnx.jit(train_step, static_argnames=("objective",))
     losses = []
-    for objective, positions, target in [("quality", ids, quality), ("return", return_ids, returns)]:
-        for _ in range(4):
+    for objective, positions, initial_target in [("quality", ids, quality), ("return", return_ids, returns)]:
+        target = initial_target
+        if objective == "return" and td is not None:
+            head.out.kernel.value = jnp.zeros_like(head.out.kernel.value)
+            head.out.bias.value = jnp.zeros_like(head.out.bias.value)
+            optimizer = nnx.Optimizer(head, optax.adam(1e-4))
+        for iteration in range(4):
+            if objective == "return" and td is not None and iteration == 2:
+                target = targets_from_values(td, predict_head(head, x)).astype(np.float32)
             loss = float(
                 update(
                     head,
@@ -97,6 +117,7 @@ def check(args):
             {
                 "objective": "feedback-return-huber",
                 "diagnostic_only": True,
+                "target_mode": target_meta.get("target_mode", "terminal_mc"),
                 "source_manifest_sha256": fingerprint,
                 "targets_sha256": target_meta["targets_sha256"],
                 "checkpoint_sha256": digest(checkpoint),
@@ -197,6 +218,9 @@ def check(args):
         "negative": int(np.sum(quality == 0)),
         "positive": int(np.sum(quality == 1)),
         "return_valid": int(np.isfinite(returns).sum()),
+        "target_mode": target_meta.get("target_mode", "terminal_mc"),
+        "td_coverage": target_meta.get("td_coverage"),
+        "frozen_bootstrap_refreshed": td is not None,
         "advantage_valid": int(np.sum(adv["advantage_valid"])),
         "feature_shape": list(x.shape),
         "standard_dataset_class": native.__class__.__name__,

@@ -18,7 +18,7 @@
 
 **第一阶段：行为质量。** 直接以现有0/1做BCE监督，只训练单标量Head。每个有效帧只形成一条监督记录；正类权重按训练集负/正数量计算，避免正类数量占优。`sigmoid(logit)`导出为`quality_score`，表示本弱反馈目标下的行为质量评分。它没有经过成功概率校准。按录制UID哈希约80/20固定划分训练/验证，同一录制的所有帧保持同一集合。
 
-**第二阶段：反馈回报Value。** 使用同一Head结构，以第一阶段参数初始化，再用Return目标做Huber回归。导出`expected_return`，此时输出才具有累计回报的Value含义。阶段切换后单独保存checkpoint和目标版本。没有并行的部位Head，也没有把0/1分类输出直接代入Bellman公式。
+**第二阶段：反馈回报Value。** 使用同一Head结构，保留第一阶段隐藏特征，将标量输出层归零并重置Adam，再用分段内n-step TD目标做Huber回归。导出`expected_return`，此时输出才具有累计回报的Value含义。阶段切换后单独保存checkpoint和目标版本。没有并行的部位Head，也没有把0/1分类输出直接代入Bellman公式。
 
 `scripts.recap extract-features` 已接通实际 Orbax 权重、V1 图像/状态引用、相机映射、归一化、严格分词及冻结视觉语言编码。模型结构必须与完整权重一致，LoRA 权重不能被丢弃或随机补齐。缓存绑定 UID/帧号、V1 manifest、全部骨干权重、tokenizer、预处理及统计 SHA；策略条件不进入 Value 特征。
 
@@ -58,19 +58,27 @@ r_t = (feedback_per_second * local_t - time_cost_per_second) / fps
 
 默认`fps=30`、反馈强度1/秒、过程时间成本0、成功奖励0、失败惩罚1。Unknown的局部贡献为0只表达稀疏反馈缺席，不能据此生成“行为质量为中性/负类”的标签。当前140条均经人工审核成功，因此本轮没有失败终点奖励。局部弱反馈是我们的任务奖励定义，目标是优先改善接管前后行为。
 
-折扣按秒定义`discount_per_second=0.95`，每步`gamma=0.95**(1/30)`。回报为`G_t=r_t+gamma*G_(t+1)`。Reward、Return和Value始终使用相同单位。正常奖励值0和无效目标null分开保存。
+折扣按秒定义`discount_per_second=0.95`，每步`gamma=0.95**(1/30)`。MC审计回报仍为`G_t=r_t+gamma*G_(t+1)`；只有能沿有效路径抵达已确认终点时才有值。正式Value训练改用下述n-step TD，不要求整段到达录制末尾。Reward、TD目标和Value使用相同单位；缺失转移继续屏蔽。
 
 终点由配置选择：`reviewed-success-last-retained`将已复核成功录制的最后保留帧作为**训练侧近似Episode末端**，不把它解释为精确物理成功时刻，不改V1 nullable终点字段。`published`只使用V1已有明确terminal且非truncated的末端。当前配方使用前者，训练文件完整保留该选择。未知结果不补成失败。
 
-默认`gap_mode=cut`：源时钟断口、既有RECAP `value_mask=false`（含F04）和未知末端切断回报目标；无法到达有效终点的MC目标为null，不用零填充。`compressed`是显式备选，按清洗后时钟连接同UID保留行，训练元数据记录该压缩时间口径。普通存储切片和接管事件不自动构成任务终止。质量分类阶段不依赖这些Return目标。
+当前配方 `target_mode=nstep_td`、`gap_mode=cut`。原 `return_target/return_valid` 保留为MC审计列，不再作为唯一回归监督。新v2目标文件额外存储：
 
-用第二阶段的真实Value预测计算：
+| 字段 | 语义 |
+| --- | --- |
+| `td_reward_return` | 起点至bootstrap状态之前，已观测奖励的折扣和R；尚不是完整Return标签 |
+| `td_bootstrap_index` | 同UID、同连续有效段内的后继状态全局行号；真实终点用-1 |
+| `td_bootstrap_discount` | gamma的实际步数次幂；真实终点为0 |
+| `td_horizon` | 实际使用的奖励步数，1～50 |
+| `td_valid` | 是否存在上述有效目标；孤立非终点／缺失转移边界为false |
 
-```text
-A_t = sum(k=0..n-1, gamma**k * r_(t+k)) + gamma**n * V_(t+n) - V_t
-```
+训练目标为 `y_t = R_t + discount_t * stop_gradient(V_snapshot[bootstrap_index])`；真实终点仅取R。到达时钟断口、F04等排除区间或未知末端时，停止在断口前最后已观测且有效的状态，bootstrap该状态，不消费其缺少后继转移的奖励；不跨断口、不跳过排除状态、不把截断伪装成终点。单独一个非终点状态没有可用转移，仍无TD目标。Unknown反馈只贡献“未观测到局部反馈事件”的0奖励，质量标签仍为Unknown，不变为负类。
 
-默认50步，在30Hz下约1.67秒。遇真实终点时去掉后继Value；遇断口、F04、未知尾部或不完整窗口则按有效性屏蔽，不跨UID bootstrap。输出`advantage`、`advantage_valid`、`improvement_condition=(advantage>0)`；分类阶段checkpoint不能生成Advantage。
+始终只有一个可训练标量Head。每100个优化步读取同一Head的全量预测，保存为脱离梯度的固定数值向量，随后100步复用；不增加目标网络或部位Head。Value初始输出为0只是估计初始化，不能当作真实终点标签；分类logit不进入Bellman目标。bootstrap和起点保持同UID，训练UID的目标不依赖验证UID奖励。
+
+Advantage复用同一TD计划，`A_t=R_t+discount_t*V(bootstrap)-V(t)`。实际horizon最多50步（30Hz下约1.67秒），临近断口允许缩短到已观测有效状态；输出 `advantage_valid` 和整体 `improvement_condition=(A>0)`。导出端要求匹配的TD训练checkpoint及目标指纹；质量分类checkpoint和旧目标产物不能替代它。
+
+截断保留bootstrap、真实终止不bootstrap的原则参考[Gymnasium官方说明](https://gymnasium.farama.org/tutorials/gymnasium_basics/handling_time_limits/)。这里额外针对离线缺失转移回退到最后已观测有效状态；不声称原RECAP论文的MC实现与此改造完全相同。
 
 正式策略训练使用 `LocalRecapDataConfig` → 标准 `LeRobotDataset` → 原生 `data_loader/scripts.train` JAX/FSDP 路径。旧 `RecapPolicyDataset` 仅保留历史诊断兼容，不再由正式配置选择。按UID/源帧关联模型导出的Advantage，必须完整覆盖发布版本且条件等于Advantage的符号。无效Advantage保持无条件并将动作损失权重置0；不以quality_label替代策略条件。Advantage身份进入可复现采样记录。整帧条件进入任务文本：`Behavior quality: positive. <task>` 或 `Behavior quality: negative. <task>`；训练与推理共用同一拼接及分词函数，超过 token 预算明确报错。推理 API `conditioned_actions` 默认使用正条件，返回规范58维目标，不发送机器人指令。
 
@@ -82,7 +90,7 @@ A_t = sum(k=0..n-1, gamma**k * r_(t+k)) + gamma**n * V_(t+n) - V_t
 
 ## 明确执行各阶段
 
-当前正式配置将回报Value阶段标记为 `blocked_target_coverage_review`：现有有效MC Return不覆盖负反馈帧，必须先审查训练侧目标。以下是接口说明，不能作为已放行的Value/策略训练队列。
+当前正式目标覆盖已修复并由全量核对确认。以下是显式阶段接口；质量／Value训练效果验收和正式策略容量检查仍未完成，不构成自动训练队列。
 
 下列命令只在显式执行时运行各自阶段。数据检查不会开训；所有输出路径均应位于训练缓存/实验目录。
 
@@ -102,14 +110,14 @@ bash scripts/python.sh -m scripts.recap train-quality \
   --output checkpoints/recap/quality-v1
 
 bash scripts/python.sh -m scripts.recap targets --v1 "$V1" \
-  --feedback .cache/recap/feedback-v1 --recipe "$RECIPE" --output .cache/recap/targets-v1
+  --feedback .cache/recap/feedback-v1 --recipe "$RECIPE" --output .cache/recap/targets-td-v2
 bash scripts/python.sh -m scripts.recap train-value \
   --features .cache/recap/features-2s-bound --feedback .cache/recap/feedback-v1 \
-  --targets .cache/recap/targets-v1 --initialize-head checkpoints/recap/quality-v1 \
+  --targets .cache/recap/targets-td-v2 --initialize-head checkpoints/recap/quality-v1 \
   --output checkpoints/recap/value-v1
 bash scripts/python.sh -m scripts.recap score --features .cache/recap/features-2s-bound \
   --checkpoint checkpoints/recap/value-v1 --output .cache/recap/value-v1.parquet
-bash scripts/python.sh -m scripts.recap advantage --targets .cache/recap/targets-v1 \
+bash scripts/python.sh -m scripts.recap advantage --targets .cache/recap/targets-td-v2 \
   --predictions .cache/recap/value-v1.parquet --output .cache/recap/advantage-v1
 ```
 
@@ -169,7 +177,7 @@ bash scripts/python.sh -m scripts.recap_standard_check --dataset-root "$V1" \
   --model-spec "$MODEL_SPEC" --norm-file "$NORM_FILE" --output /path/to/new-offline-check
 ```
 
-2026-12-09 真实新版全量验收：缓存关联覆盖626,481帧；整体监督150,172帧（0为19,962、1为130,210），有效MC Return为51,300帧。独立目录 `/mnt/data/users/mengxiang/workspace/recap-standard-v2-20261209` 保存 `features-bound`、`feedback`、`targets`；这些是正式训练前的只读输入关联/训练侧派生产物。`offline-check-final/report.json` 记录标准LeRobot的32帧重编码最大误差0、原生4项Batch及 `(2,)` 整体监督、单一诊断Head的8步更新和有限条件策略前向损失（1.1757878）。诊断Advantage的525,383个有效值只验证链路，不代表正式训练结果，也不得作为正式策略发布输入。策略优化器更新数0，未启动正式训练。
+2026-12-09 初版MC链路的历史工程验收（其targets不再用于正式Value训练）：缓存关联覆盖626,481帧；整体监督150,172帧（0为19,962、1为130,210），有效MC Return为51,300帧。独立目录 `/mnt/data/users/mengxiang/workspace/recap-standard-v2-20261209` 保存 `features-bound`、`feedback`、`targets`；这些是正式训练前的只读输入关联/训练侧派生产物。`offline-check-final/report.json` 记录标准LeRobot的32帧重编码最大误差0、原生4项Batch及 `(2,)` 整体监督、单一诊断Head的8步更新和有限条件策略前向损失（1.1757878）。诊断Advantage的525,383个有效值只验证链路，不代表正式训练结果，也不得作为正式策略发布输入。策略优化器更新数0，未启动正式训练。
 
 
 ## 正式训练配置与晋级标准（未启动）
@@ -179,14 +187,14 @@ bash scripts/python.sh -m scripts.recap_standard_check --dataset-root "$V1" \
 | 阶段 | 首轮参数 | 当前状态及晋级要求 |
 | --- | --- | --- |
 | 整体质量Head | 2106→256→1，Adam，lr=1e-4，batch256，2000步，seed0 | 服务器输入通过；本地输入待准备。验证集balanced accuracy≥0.60、两类recall均≥0.50、balanced BCE<ln2 |
-| 同一Head回报Value | 质量Head参数初始化，重置Adam，lr=1e-4，batch256，暂定1000步 | **目标覆盖审查阻塞**。修正后需验证MAE低于训练集median常数基线、RMSE低于训练集mean常数基线；同时核对正负反馈及非零目标覆盖 |
+| 同一Head回报Value | 质量隐藏特征初始化，输出层归零，重置Adam，lr=1e-4，batch256，1000步，bootstrap预测每100步刷新 | TD目标已准备；验证集全部／负反馈／正反馈三组TD残差MAE分别低于零Value基线；MC锚点审计MAE/RMSE分别低于训练集median/mean常数基线 |
 | 全量Value预测／Advantage | 626481帧评分；既有奖励/折扣/50步Advantage定义暂不自动改变 | 只使用已验收的正式Return Head，禁止诊断产物；UID/帧完整，动作监督起点需同时存在正负条件，无效条件动作损失为0 |
 | 策略LoRA训练 | 沿用既有canonical58 π0.5 LoRA；8卡、总batch32、20000步；lr1e-5→1e-6，warmup1000，cosine20000；AdamW β=.9/.95、eps1e-8、weight_decay1e-10、clip1；模型seed0/数据seed1/增强seed2 | 只读正式LeRobot＋模型Advantage；需先通过原生多卡反向/优化器容量检查。保存间隔1000，keep_period1000，遵循原训练器目录编号，最终TrainState.step=20000；未实测容量，不自动占卡开训 |
 | 策略结果验收 | 正负条件token不同；输出动作、掩码损失、梯度及参数有限；检查点及采样状态完整 | 全140条参加首轮策略训练，因此Head验证集不是独立策略测试集。离线指标不代表机器人闭环成功率，机器人评测单独授权 |
 
-Head按UID固定划分114条训练、26条验证：质量训练116823帧（负16017／正100806），验证33349帧（负3945／正29404）；Return训练42033、验证9267。质量正类权重只按训练集16017/100806计算，不看验证集分布。当前Head训练器只保存阶段末checkpoint、optimizer和采样状态；CLI尚不支持续训或自动挑选最佳检查点。阶段末未过门槛时停止晋级，保留结果并使用新实验名复查。
+Head按UID固定划分114条训练、26条验证：质量训练116823帧（负16017／正100806），验证33349帧（负3945／正29404）；TD训练起点486962、验证120790；MC审计仍为训练42033、验证9267。质量正类权重只按训练集16017/100806计算，不看验证集分布。当前Head训练器只保存阶段末checkpoint、optimizer和采样状态；CLI尚不支持续训或自动挑选最佳检查点。阶段末未过门槛时停止晋级，保留结果并使用新实验名复查。
 
-**Return覆盖问题必须先处理：** 当前51300帧有效MC Return只有1043帧非零、仅来自4条录制；其中负反馈帧为0、正反馈帧1014、Unknown质量帧50286。训练／验证非零Return仅801／242帧。已生成的19962帧负奖励全部没有有效MC Return。这里的Unknown质量可有合法的未来回报，不能当负样本；问题是接管前负反馈没有进入Value回归监督。后续需审查/修正训练侧截断与bootstrap目标，同时保留真实时钟断口及终点语义，不把清洗断口伪装成Episode终点、不修改原始标签、不增加评价Head。当前配置保留既有目标以便复核，回报Value和策略均未放行。
+**Return覆盖修复已验证：** 原MC列51300帧、仅1043非零及无负反馈的问题作为审计保留。新版TD有607752个有效训练起点，覆盖负反馈19939/19962（99.88%）、正反馈129986/130210（99.83%），非零已观测奖励和169759帧、来自118条录制。余下23帧负反馈、224帧正反馈没有可用后继转移，明确屏蔽；未用跨断口或伪终点补齐。派生目标在 `/mnt/data/users/mengxiang/workspace/recap-td-v2-20261209/targets`，旧目标目录保留不覆盖。字段`td_valid`表示可构造TD目标，不代表已观测完整MC回报或模型训练已经成功。正式配置绑定新目标SHA，拒绝混用旧目标。
 
 ```bash
 # 本地可检查配置；该入口从不启动训练。
@@ -196,7 +204,10 @@ bash scripts/python.sh -m scripts.recap_formal --check-inputs
 # 未来质量Head完成并由scripts.recap score导出全量分数后：
 bash scripts/python.sh -m scripts.recap_formal --assess quality \
   --checkpoint /path/to/formal-quality --predictions /path/to/formal-quality-scores.parquet
-# Value目标审查阻塞时 --assess value 明确返回accepted=false。
+# Value完成后用 --assess value 检查三组TD残差与MC审计基线；未通过时不得晋级。
 ```
 
-本机RTX5090（约32GB显存）、约60GiB内存足够训练539649参数的整体Head。Head仅需约5.28GB特征矩阵、UID/帧号、已校验的反馈/Return及绑定证据，不需重新加载VLA或解码视频。当前绑定视图仍引用服务器发布数据，直接复制矩阵尚不能满足本地校验：本地正式执行前还需准备可离线校验的输入包，或提供只读远程访问。本机已有可用环境 `/home/user/sharpa-pi05/.venv/bin/python`，运行时需将当前仓库及src/openpi-client加入PYTHONPATH；本仓库`.venv`启动器尚未配置。本轮没有搬运全量缓存，也没有启动质量、Value或策略正式训练。
+本机RTX5090（约32GB显存）、约60GiB内存足够训练539649参数的整体Head。Head仅需约5.28GB特征矩阵、UID/帧号、已校验的反馈/Return及绑定证据，不需重新加载VLA或解码视频。当前绑定视图仍引用服务器发布数据，直接复制矩阵尚不能满足本地校验：本地正式执行前还需准备可离线校验的输入包，或提供只读远程访问。本机已有可用环境 `/home/user/sharpa-pi05/.venv/bin/python`，运行时需将当前仓库及src/openpi-client加入PYTHONPATH；本仓库`.venv`启动器尚未配置。本轮没有搬运全量缓存，也没有启动质量、Value或策略正式训练。TD修复仅执行了单一诊断Head的8步有限更新，诊断产物由正式入口拒绝。
+
+
+2026-12-09 TD修复验收：`/mnt/data/users/mengxiang/workspace/recap-td-v2-20261209/offline-check/report.json` 记录607752个有效TD起点、冻结bootstrap刷新、单一诊断Head的8步更新及标准LeRobot重编码32帧与缓存逐值一致。条件策略前向损失1.1761495，策略优化器更新数0。旧MC数据和指标作为审计保留，原始发布数据、VLA权重和原特征缓存均未修改。诊断产物带diagnostic_only，不能用于正式策略发布；训练效果仍由未来正式验收决定。

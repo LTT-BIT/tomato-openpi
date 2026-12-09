@@ -40,9 +40,11 @@
       "negative": 3945,
       "positive": 29404
     },
-    "return_train": 42033,
-    "return_validation": 9267,
-    "policy_split": "all140; critic validation is not an independent policy test set"
+    "return_train": 486962,
+    "return_validation": 120790,
+    "policy_split": "all140; critic validation is not an independent policy test set",
+    "mc_audit_train": 42033,
+    "mc_audit_validation": 9267
   },
   "head": {
     "input_dim": 2106,
@@ -72,7 +74,9 @@
       "objective": "Huber delta=1",
       "initialize": "accepted quality head",
       "reset_optimizer": true,
-      "status": "blocked_target_coverage_review"
+      "status": "coverage_verified_training_not_started",
+      "bootstrap_refresh_steps": 100,
+      "initial_output": "zero; retain learned quality hidden features; classification logits are never bootstrap values"
     },
     "sampling": "uniform training frames with replacement"
   },
@@ -128,10 +132,11 @@
     "inputs": {
       "frames": 626481,
       "quality_valid": 150172,
-      "return_valid": 51300,
       "missing": 0,
       "duplicate": 0,
-      "unknown_as_negative": false
+      "unknown_as_negative": false,
+      "td_valid": 607752,
+      "mc_audit_valid": 51300
     },
     "quality": {
       "validation_only": true,
@@ -146,8 +151,11 @@
       "mae_below_training_median_constant": true,
       "rmse_below_training_mean_constant": true,
       "all_predictions_finite": true,
-      "target_coverage_review_required": true,
-      "nonzero_target_context_metrics_required_after_review": true
+      "target_coverage_review_required": false,
+      "nonzero_target_context_metrics_required_after_review": true,
+      "td_residual_mae_below_zero_value_baseline_in_all_negative_positive_contexts": true,
+      "minimum_feedback_td_coverage": 0.99,
+      "mc_anchor_audit_required": true
     },
     "advantage": {
       "source": "accepted return-trained head",
@@ -175,18 +183,18 @@
     "failure_action": "stop stage promotion; keep artifacts; investigate in a new experiment; never auto-start downstream"
   },
   "value_target_review": {
-    "status": "blocked",
+    "status": "coverage_fixed",
     "observed": {
-      "valid_return": 51300,
-      "nonzero_return": 1043,
-      "nonzero_return_recordings": 4,
-      "negative_feedback_with_valid_return": 0,
-      "positive_feedback_with_valid_return": 1014,
-      "unknown_quality_with_valid_return": 50286,
-      "train_nonzero_return": 801,
-      "validation_nonzero_return": 242
+      "valid": 607752,
+      "negative_feedback": 19939,
+      "positive_feedback": 129986,
+      "nonzero_reward_return": 169759,
+      "nonzero_recordings": 118
     },
-    "reason": "No pre-takeover negative feedback frame has a valid MC Return under the current cut/terminal recipe. Predominantly zero targets cannot certify pre/post-takeover value learning.",
-    "required_before_training": "Review and revise training-side return/bootstrapping semantics to cover both feedback contexts while preserving true gaps and terminal semantics; retain one scalar head and read-only published data."
-  }
+    "semantics": "Detached n-step TD within observed eligible segments; bootstrap at last observed eligible state before a cut; only confirmed terminal has zero continuation. No target for isolated nonterminal endpoints.",
+    "training_effect_status": "not_trained_or_accepted"
+  },
+  "targets_root": "/mnt/data/users/mengxiang/workspace/recap-td-v2-20261209/targets",
+  "targets_sha256": "d337bc427ccd18ca0ef0f1e3eef0e54957fe8d5b4533e0968dcc5a71dd71773d",
+  "target_mode": "nstep_td"
 }

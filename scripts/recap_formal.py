@@ -7,9 +7,12 @@ from pathlib import Path
 import numpy as np
 import pyarrow.parquet as pq
 
+from openpi.training.recap import RewardConfig
 from openpi.training.recap import digest
 from openpi.training.recap_head import load_features
 from openpi.training.recap_head import uid_validation
+from openpi.training.recap_td import read_td
+from openpi.training.recap_td import td_metrics
 
 DEFAULT_PLAN = Path(__file__).resolve().parents[1] / "training_configs/experiments/tomato_sharpa/recap/formal_2s.json"
 
@@ -50,10 +53,18 @@ def validate_plan(path):
     return plan
 
 
+def target_path(plan, inputs_root=None):
+    return Path(inputs_root) / "targets" if inputs_root else Path(plan["targets_root"])
+
+
 def split_counts(feedback, targets, seed):
     uids = np.asarray(feedback["episode_uid"].to_pylist())
     q = np.asarray(feedback["quality_label"], float)
-    returns = np.asarray(targets["return_target"], float)
+    returns = (
+        np.asarray(targets["td_valid"], bool)
+        if "td_valid" in targets.column_names
+        else np.isfinite(np.asarray(targets["return_target"], float))
+    )
     validation = np.asarray([uid_validation(u, seed=seed) for u in uids])
     result = {}
     for name, mask in [("train", ~validation), ("validation", validation)]:
@@ -65,7 +76,7 @@ def split_counts(feedback, targets, seed):
                 "negative": int(np.sum(valid & (q == 0))),
                 "positive": int(np.sum(valid & (q == 1))),
             },
-            "return_valid": int(np.sum(mask & np.isfinite(returns))),
+            "return_valid": int(np.sum(mask & returns)),
         }
     return result
 
@@ -73,10 +84,10 @@ def split_counts(feedback, targets, seed):
 def check_inputs(plan, inputs_root=None):
     root = Path(inputs_root or plan["inputs_root"])
     missing = [
-        str(root / name)
-        for name in ("features-bound/_SUCCESS", "feedback/metadata.json", "targets/metadata.json")
-        if not (root / name).exists()
+        str(root / name) for name in ("features-bound/_SUCCESS", "feedback/metadata.json") if not (root / name).exists()
     ]
+    if not (target_path(plan, inputs_root) / "metadata.json").exists():
+        missing.append(str(target_path(plan, inputs_root) / "metadata.json"))
     if missing:
         return {
             "head_inputs_verified": False,
@@ -95,7 +106,7 @@ def check_inputs(plan, inputs_root=None):
             raise ValueError(f"Formal input identity differs: {key}")
     if list(x.shape) != [plan["acceptance"]["inputs"]["frames"], plan["head"]["input_dim"]]:
         raise ValueError("Formal feature shape differs")
-    feedback, targets = _tables(root, plan)
+    feedback, targets = _tables(root, plan, inputs_root)
     keys = list(zip(u.tolist(), f.tolist(), strict=True))
     for table in (feedback, targets):
         if keys != list(zip(table["episode_uid"].to_pylist(), table["source_frame_index"].to_pylist(), strict=True)):
@@ -108,22 +119,22 @@ def check_inputs(plan, inputs_root=None):
             or counts[name]["return_valid"] != plan["split"]["return_" + name]
         ):
             raise ValueError("Frozen formal split counts changed")
+    target_meta = json.loads((target_path(plan, inputs_root) / "metadata.json").read_text())
+    td = read_td(targets, RewardConfig(**target_meta["reward_config"]))
     q = np.asarray(feedback["quality_label"], float)
-    r = np.asarray(targets["return_target"], float)
-    valid = np.isfinite(r)
-    val = np.asarray([uid_validation(uid, seed=plan["split"]["seed"]) for uid in u])
     observed = {
-        "valid_return": int(valid.sum()),
-        "nonzero_return": int(np.sum(valid & (r != 0))),
-        "nonzero_return_recordings": len(set(u[valid & (r != 0)].tolist())),
-        "negative_feedback_with_valid_return": int(np.sum(valid & (q == 0))),
-        "positive_feedback_with_valid_return": int(np.sum(valid & (q == 1))),
-        "unknown_quality_with_valid_return": int(np.sum(valid & ~np.isfinite(q))),
-        "train_nonzero_return": int(np.sum(valid & (r != 0) & ~val)),
-        "validation_nonzero_return": int(np.sum(valid & (r != 0) & val)),
+        "valid": int(td.valid.sum()),
+        "negative_feedback": int(np.sum(td.valid & (q == 0))),
+        "positive_feedback": int(np.sum(td.valid & (q == 1))),
+        "nonzero_reward_return": int(np.sum(td.valid & (td.reward_return != 0))),
+        "nonzero_recordings": len(set(u[td.valid & (td.reward_return != 0)].tolist())),
     }
-    if observed != plan["value_target_review"]["observed"]:
-        raise ValueError("Return target coverage changed; review and version the formal plan")
+    for key, value in observed.items():
+        if value != plan["value_target_review"]["observed"][key]:
+            raise ValueError("TD target coverage changed; version the formal plan")
+    for name in ("negative", "positive"):
+        if observed[name + "_feedback"] / target_meta["td_coverage"]["eligible_" + name] < 0.99:
+            raise ValueError("TD feedback coverage below 99 percent")
     return {
         "head_inputs_verified": True,
         "split": counts,
@@ -133,7 +144,6 @@ def check_inputs(plan, inputs_root=None):
         "value_target_review": plan["value_target_review"],
         "policy_ready": False,
         "policy_blockers": [
-            "Return target coverage review required",
             "accepted formal Value/Advantage required",
             "native capacity check required",
         ],
@@ -141,19 +151,22 @@ def check_inputs(plan, inputs_root=None):
     }
 
 
-def _tables(root, plan):
+def _tables(root, plan, inputs_root=None):
     root = Path(root)
+    target_root = target_path(plan, inputs_root)
     for name, field in [("feedback", "feedback_sha256"), ("targets", "targets_sha256")]:
-        metadata = json.loads((root / name / "metadata.json").read_text())
+        metadata = json.loads(((root / name if name == "feedback" else target_root) / "metadata.json").read_text())
         if (
             metadata["source_manifest_sha256"] != plan["dataset_manifest_sha256"]
-            or digest(root / name / (name + ".parquet")) != metadata[field]
+            or digest((root / name if name == "feedback" else target_root) / (name + ".parquet")) != metadata[field]
         ):
             raise ValueError("Formal feedback/target identity differs")
-    target_meta = json.loads((root / "targets/metadata.json").read_text())
+    target_meta = json.loads((target_root / "metadata.json").read_text())
+    if target_meta.get("target_mode") != plan["target_mode"] or target_meta["targets_sha256"] != plan["targets_sha256"]:
+        raise ValueError("Official repaired target identity differs")
     if target_meta["feedback_sha256"] != digest(root / "feedback/feedback.parquet"):
         raise ValueError("Return targets used different feedback")
-    return pq.read_table(root / "feedback/feedback.parquet"), pq.read_table(root / "targets/targets.parquet")
+    return pq.read_table(root / "feedback/feedback.parquet"), pq.read_table(target_root / "targets.parquet")
 
 
 def quality_metrics(labels, scores):
@@ -227,11 +240,9 @@ def assess(plan, stage, checkpoint, predictions, inputs_root=None):
         or config.get("norm_sha256") != plan["norm_sha256"]
     ):
         raise ValueError("Head checkpoint does not match the completed formal budget/assets")
-    feedback, targets = _tables(inputs_root or plan["inputs_root"], plan)
+    feedback, targets = _tables(inputs_root or plan["inputs_root"], plan, inputs_root)
     truth = feedback if stage == "quality" else targets
-    if stage == "value" and config["targets_sha256"] != digest(
-        Path(inputs_root or plan["inputs_root"]) / "targets/targets.parquet"
-    ):
+    if stage == "value" and config["targets_sha256"] != digest(target_path(plan, inputs_root) / "targets.parquet"):
         raise ValueError("Value checkpoint used different Return targets")
     if config["feedback_sha256"] != digest(Path(inputs_root or plan["inputs_root"]) / "feedback/feedback.parquet"):
         raise ValueError("Head checkpoint used different feedback")
@@ -265,12 +276,25 @@ def assess(plan, stage, checkpoint, predictions, inputs_root=None):
             and metrics["balanced_bce"] < g["max_balanced_bce_exclusive"]
         )
     else:
-        metrics = value_metrics(labels[~val & valid], labels[val & valid], values[val & valid])
-        passed = metrics["mae"] < metrics["constant_median_mae"] and metrics["rmse"] < metrics["constant_mean_rmse"]
+        if config.get("bootstrap_refresh_steps") != plan["head"]["value"]["bootstrap_refresh_steps"]:
+            raise ValueError("Value bootstrap refresh interval differs from plan")
+        target_meta = json.loads((target_path(plan, inputs_root) / "metadata.json").read_text())
+        if target_meta.get("target_mode") != "nstep_td" or config.get("target_mode") != "nstep_td":
+            raise ValueError("Formal Value requires the repaired TD targets")
+        td = read_td(targets, RewardConfig(**target_meta["reward_config"]))
+        contexts = td_metrics(td, values, np.asarray(feedback["quality_label"], float), val)
+        anchors = value_metrics(labels[~val & valid], labels[val & valid], values[val & valid])
+        metrics = {"td_contexts": contexts, "mc_anchor_audit": anchors}
+        passed = (
+            all(m["mae"] < m["zero_value_baseline_mae"] for m in contexts.values())
+            and anchors["mae"] < anchors["constant_median_mae"]
+            and anchors["rmse"] < anchors["constant_mean_rmse"]
+        )
     return {
         "stage": stage,
         "accepted": bool(passed),
-        "validation_frames": int(np.sum(val & valid)),
+        "validation_frames": int(np.sum(val & (td.valid if stage == "value" else valid))),
+        "mc_audit_validation_frames": int(np.sum(val & valid)) if stage == "value" else None,
         "metrics": metrics,
         "checkpoint_sha256": score_meta["checkpoint_sha256"],
         "formal_training_started": False,

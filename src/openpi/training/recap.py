@@ -278,7 +278,7 @@ def n_step_advantage(uid, reward, value, terminal, break_after, *, gamma, steps)
     return out
 
 
-def prepare_targets(v1, feedback_root, output, *, config, terminal_mode, gap_mode):
+def prepare_targets(v1, feedback_root, output, *, config, terminal_mode, gap_mode, target_mode="terminal_mc"):
     """New reward/return artifact; published V1/full/RECAP remain read-only.
 
     Ending and cleaned-time gap conventions must be selected explicitly.
@@ -289,6 +289,10 @@ def prepare_targets(v1, feedback_root, output, *, config, terminal_mode, gap_mod
         raise ValueError("Targets must be new and outside the published dataset tree")
     if terminal_mode not in ("published", "reviewed-success-last-retained") or gap_mode not in ("cut", "compressed"):
         raise ValueError("Explicit terminal_mode and gap_mode required")
+    if target_mode not in ("terminal_mc", "nstep_td"):
+        raise ValueError("Explicit supported target mode required")
+    if target_mode == "nstep_td" and gap_mode != "cut":
+        raise ValueError("TD targets require real gaps to remain cut")
     fingerprint = verify_v1(v1)
     if json.loads((v1 / "meta/info.json").read_text())["fps"] != config.fps:
         raise ValueError("Reward fps must match the published data")
@@ -357,10 +361,36 @@ def prepare_targets(v1, feedback_root, output, *, config, terminal_mode, gap_mod
         ("quality_known", known),
     ):
         table = table.append_column(name, pa.array(values))
+    td_report = None
+    if target_mode == "nstep_td":
+        from openpi.training.recap_td import plan_td
+
+        td = plan_td(uids, reward, terminal, breaks, gamma=config.gamma, steps=config.lookahead_steps)
+        for name, values in (
+            ("td_reward_return", td.reward_return),
+            ("td_bootstrap_index", td.bootstrap_index),
+            ("td_bootstrap_discount", td.bootstrap_discount),
+            ("td_horizon", td.horizon),
+            ("td_valid", td.valid),
+        ):
+            table = table.append_column(name, pa.array(values, mask=~np.isfinite(values)))
+        td_report = {
+            "valid": int(td.valid.sum()),
+            "bootstrap": int(np.sum(td.valid & (td.bootstrap_index >= 0))),
+            "negative_feedback": int(np.sum(td.valid & (label == 0))),
+            "positive_feedback": int(np.sum(td.valid & (label == 1))),
+            "eligible_negative": int(np.sum(eligible & (label == 0))),
+            "eligible_positive": int(np.sum(eligible & (label == 1))),
+            "nonzero_reward_return": int(np.sum(td.valid & (td.reward_return != 0))),
+            "nonzero_recordings": len(set(uids[td.valid & (td.reward_return != 0)].tolist())),
+            "boundary_without_observed_transition": int(np.sum(eligible & ~td.valid)),
+        }
     output.mkdir(parents=True)
     pq.write_table(table, output / "targets.parquet", compression="zstd")
     report = {
-        "schema": "recap-scalar-targets-v1",
+        "schema": "recap-scalar-targets-v2" if target_mode == "nstep_td" else "recap-scalar-targets-v1",
+        "target_mode": target_mode,
+        "td_coverage": td_report,
         "source_manifest_sha256": fingerprint,
         "published_root": str(published_tree(v1)),
         "feedback_sha256": metadata["feedback_sha256"],
@@ -385,7 +415,7 @@ def export_advantage(target_root, prediction_path, output):
     if "published_root" in metadata and output.resolve().is_relative_to(Path(metadata["published_root"]).resolve()):
         raise ValueError("Advantage output must be outside published datasets")
     if (
-        metadata["schema"] != "recap-scalar-targets-v1"
+        metadata["schema"] not in ("recap-scalar-targets-v1", "recap-scalar-targets-v2")
         or digest(target_root / "targets.parquet") != metadata["targets_sha256"]
         or prediction_meta.get("objective") != "feedback-return-huber"
         or prediction_meta.get("targets_sha256") != metadata["targets_sha256"]
@@ -410,15 +440,24 @@ def export_advantage(target_root, prediction_path, output):
         raise ValueError("Advantage needs complete UID/frame-aligned predictions")
     value = np.array([mapping[k] for k in keys], dtype=float)
     config = RewardConfig(**metadata["reward_config"])
-    result = n_step_advantage(
-        np.array([k[0] for k in keys]),
-        np.array(targets["reward"].to_pylist(), dtype=float),
-        value,
-        targets["terminal"].to_numpy(),
-        targets["break_after"].to_numpy(),
-        gamma=config.gamma,
-        steps=config.lookahead_steps,
-    )
+    if metadata.get("target_mode") == "nstep_td":
+        if prediction_meta.get("target_mode") != "nstep_td":
+            raise ValueError("TD Advantage requires a TD-trained Value checkpoint")
+        from openpi.training.recap_td import read_td
+        from openpi.training.recap_td import targets_from_values
+
+        td = read_td(targets, config)
+        result = targets_from_values(td, value) - value
+    else:
+        result = n_step_advantage(
+            np.array([k[0] for k in keys]),
+            np.array(targets["reward"].to_pylist(), dtype=float),
+            value,
+            targets["terminal"].to_numpy(),
+            targets["break_after"].to_numpy(),
+            gamma=config.gamma,
+            steps=config.lookahead_steps,
+        )
     valid = np.isfinite(result)
     table = targets.select(["episode_uid", "source_frame_index", "source_timestamp"])
     table = table.append_column("advantage", pa.array(result, mask=~valid))
@@ -428,6 +467,7 @@ def export_advantage(target_root, prediction_path, output):
     pq.write_table(table, output / "advantage.parquet", compression="zstd")
     report = {
         "schema": "recap-scalar-advantage-v1",
+        "target_mode": metadata.get("target_mode", "terminal_mc"),
         "source_manifest_sha256": metadata["source_manifest_sha256"],
         "targets_sha256": metadata["targets_sha256"],
         "checkpoint_sha256": prediction_meta["checkpoint_sha256"],

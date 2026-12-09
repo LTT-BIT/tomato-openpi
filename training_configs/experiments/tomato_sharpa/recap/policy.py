@@ -20,6 +20,8 @@ def build_config():
     release = json.loads(release_path.read_text())
     if release.get("status", "ready") != "ready":
         raise ValueError("Policy release is awaiting accepted Value/Advantage and capacity checks")
+    if not release.get("advantage_root") or not release.get("advantage_metadata_sha256"):
+        raise ValueError("Formal policy requires accepted Advantage before model loading")
     if release["schema"] != "recap-policy-release-v1":
         raise ValueError("Expected immutable RECAP policy release")
     if (

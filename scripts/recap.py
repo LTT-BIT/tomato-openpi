@@ -50,6 +50,7 @@ def main():
     parser.add_argument("--batch-size", type=int, default=256)
     parser.add_argument("--learning-rate", type=float, default=1e-3)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--bootstrap-refresh-steps", type=int, default=100)
     parser.add_argument("--output")
     args = parser.parse_args()
     requirements = {
@@ -97,6 +98,7 @@ def main():
             seed=args.seed,
             target_root=args.targets if args.command == "train-value" else None,
             initialize_head=args.initialize_head,
+            bootstrap_refresh_steps=args.bootstrap_refresh_steps,
         )
     elif args.command == "score":
         from openpi.training.recap_head import score_head
@@ -115,6 +117,7 @@ def main():
             config=RewardConfig(**recipe["reward"]),
             terminal_mode=recipe["terminal_mode"],
             gap_mode=recipe["gap_mode"],
+            target_mode=recipe.get("target_mode", "terminal_mc"),
         )
     elif args.command == "advantage":
         report = export_advantage(args.targets, args.predictions, args.output)

@@ -1,7 +1,7 @@
 {
   "schema": "recap-policy-release-v1",
-  "status": "awaiting_return_target_review_value_acceptance_and_capacity_check",
-  "training_plan_sha256": "5b9bcfa13128143ea716f46ccb140b426f79fb63e4617d4e19815b76225606ce",
+  "status": "awaiting_formal_value_acceptance_and_capacity_check",
+  "training_plan_sha256": "88439a681b6c6cb3f8c07562517fc2e102dd145a74bdb89b81e73f4ea5209117",
   "dataset_root": "/mnt/data/train_platform/datasets/tomato_sharpa/normal/dagger/RECAP/local/2.0s/v1-20261209",
   "advantage_root": null,
   "advantage_metadata_sha256": null,

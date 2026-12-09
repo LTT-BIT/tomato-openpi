@@ -148,6 +148,17 @@ def load_features(path):
     return features, uids, frames, metadata
 
 
+def predict_head(head, features, *, batch_size=1024):
+    """Detached scalar prediction snapshot; one trainable Head, no target network."""
+    forward = nnx.jit(lambda model, batch: model(batch))
+    return np.concatenate(
+        [
+            np.asarray(forward(head, jnp.asarray(features[i : i + batch_size])))
+            for i in range(0, len(features), batch_size)
+        ]
+    )
+
+
 def fit_head(
     feature_path,
     feedback_root,
@@ -159,6 +170,7 @@ def fit_head(
     seed=0,
     target_root=None,
     initialize_head=None,
+    bootstrap_refresh_steps=100,
 ):
     """Quality-stage training with balanced BCE and held-out recording UIDs.
 
@@ -198,11 +210,12 @@ def fit_head(
     if len(lookup) != len(table):
         raise ValueError("Duplicate training feedback identity")
     target_meta = None
+    td = None
     if target_root is not None:
         target_root = Path(target_root)
         target_meta = json.loads((target_root / "metadata.json").read_text())
         if (
-            target_meta.get("schema") != "recap-scalar-targets-v1"
+            target_meta.get("schema") not in ("recap-scalar-targets-v1", "recap-scalar-targets-v2")
             or target_meta["source_manifest_sha256"] != metadata["source_manifest_sha256"]
             or target_meta["feedback_sha256"] != feedback_meta["feedback_sha256"]
             or target_meta["targets_sha256"] != digest(target_root / "targets.parquet")
@@ -222,6 +235,17 @@ def fit_head(
         if len(return_lookup) != len(targets) or set(return_lookup) != set(lookup):
             raise ValueError("Return target identities differ from feedback")
         lookup = return_lookup
+        if target_meta.get("target_mode") == "nstep_td":
+            from openpi.training.recap import RewardConfig
+            from openpi.training.recap_td import read_td
+
+            if type(bootstrap_refresh_steps) is not int or bootstrap_refresh_steps <= 0:
+                raise ValueError("Positive bootstrap refresh interval required")
+            if list(
+                zip(targets["episode_uid"].to_pylist(), targets["source_frame_index"].to_pylist(), strict=True)
+            ) != list(zip(uids.tolist(), frames.tolist(), strict=True)):
+                raise ValueError("TD bootstrap indices require exact feature order")
+            td = read_td(targets, RewardConfig(**target_meta["reward_config"]))
     target = []
     for uid, frame in zip(uids, frames, strict=True):
         key = (str(uid), int(frame))
@@ -230,6 +254,9 @@ def fit_head(
         label, known = lookup[key]
         target.append(label if known else np.nan)
     target = np.asarray(target, np.float32)
+    mc_target = target.copy()
+    if td is not None:
+        target = td.reward_return.astype(np.float32)
     validation = np.array([uid_validation(uid, seed=seed) for uid in uids])
     valid = np.isfinite(target)
     train_ids = np.flatnonzero(valid & ~validation)
@@ -254,6 +281,12 @@ def fit_head(
         state = nnx.state(head)
         state.replace_by_pure_dict(payload["head"])
         nnx.update(head, state)
+    if td is not None:
+        # Carry learned quality features, not classification logits as return values.
+        head.out.kernel.value = jnp.zeros_like(head.out.kernel.value)
+        head.out.bias.value = jnp.zeros_like(head.out.bias.value)
+    snapshot = np.zeros(len(x), np.float32) if td is not None else None
+    snapshot_step = 0
     optimizer = nnx.Optimizer(head, optax.adam(learning_rate))
     rng = np.random.default_rng(seed)
     output.mkdir(parents=True)
@@ -279,6 +312,9 @@ def fit_head(
         "head_hidden_dim": 256,
         "targets_sha256": None if target_meta is None else target_meta["targets_sha256"],
         "target_configuration": target_meta,
+        "target_mode": None if target_meta is None else target_meta.get("target_mode", "terminal_mc"),
+        "bootstrap_refresh_steps": bootstrap_refresh_steps if td is not None else None,
+        "value_output_zero_initialized": td is not None,
         "initial_head_sha256": None
         if initialize_head is None
         else digest(Path(initialize_head) / "checkpoint.msgpack"),
@@ -289,6 +325,12 @@ def fit_head(
     try:
         with (output / "metrics.jsonl").open("w") as log:
             for step in range(steps):
+                if td is not None and step and step % bootstrap_refresh_steps == 0:
+                    from openpi.training.recap_td import targets_from_values
+
+                    snapshot = predict_head(head, x)
+                    snapshot_step = step
+                    target = targets_from_values(td, snapshot).astype(np.float32)
                 ids = rng.choice(train_ids, size=batch_size, replace=True)
                 loss = update(
                     head,
@@ -302,21 +344,43 @@ def fit_head(
                 if not np.isfinite(float(loss)):
                     raise FloatingPointError("Non-finite quality loss")
                 if step % 100 == 0 or step + 1 == steps:
-                    error = count = 0
-                    for start in range(0, len(val_ids), batch_size):
-                        vi = val_ids[start : start + batch_size]
-                        predicted = np.asarray(head(jnp.asarray(x[vi])))
-                        if target_root is None:
-                            error += float(np.sum((predicted >= 0) == target[vi]))
-                        else:
-                            error += float(np.sum(np.abs(predicted - target[vi])))
-                        count += len(vi)
-                    metric_name = "validation_accuracy" if target_root is None else "validation_return_mae"
-                    metrics = {"step": step + 1, "train_loss": float(loss), metric_name: error / count}
+                    if td is not None:
+                        from openpi.training.recap_td import td_metrics
+
+                        current = predict_head(head, x)
+                        validation_metrics = td_metrics(
+                            td, current, np.asarray(table["quality_label"], float), validation
+                        )
+                        metrics = {
+                            "step": step + 1,
+                            "train_loss": float(loss),
+                            "validation_td_residual_mae": validation_metrics["all"]["mae"],
+                            "validation_td_contexts": validation_metrics,
+                        }
+                        mc_ids = validation & np.isfinite(mc_target)
+                        if mc_ids.any():
+                            metrics["validation_mc_mae_audit"] = float(
+                                np.abs(current[mc_ids] - mc_target[mc_ids]).mean()
+                            )
+                    else:
+                        error = count = 0
+                        for start in range(0, len(val_ids), batch_size):
+                            vi = val_ids[start : start + batch_size]
+                            predicted = np.asarray(head(jnp.asarray(x[vi])))
+                            if target_root is None:
+                                error += float(np.sum((predicted >= 0) == target[vi]))
+                            else:
+                                error += float(np.sum(np.abs(predicted - target[vi])))
+                            count += len(vi)
+                        metric_name = "validation_accuracy" if target_root is None else "validation_return_mae"
+                        metrics = {"step": step + 1, "train_loss": float(loss), metric_name: error / count}
                     log.write(json.dumps(metrics) + "\n")
                     log.flush()
                     run.log(metrics, step=step + 1)
         payload = {"head": nnx.state(head).to_pure_dict(), "optimizer": nnx.state(optimizer).to_pure_dict()}
+        if td is not None:
+            payload["bootstrap_snapshot"] = snapshot
+            payload["bootstrap_snapshot_step"] = snapshot_step
         (output / "checkpoint.msgpack").write_bytes(serialization.to_bytes(jax.device_get(payload)))
         (output / "sampling_state.json").write_text(json.dumps({"step": steps, "rng": rng.bit_generator.state}))
     finally:
@@ -359,6 +423,7 @@ def score_head(feature_path, checkpoint_root, output):
         "checkpoint_sha256": digest(checkpoint_root / "checkpoint.msgpack"),
         "diagnostic_only": config.get("diagnostic_only", False),
         "objective": config["objective"],
+        "target_mode": config.get("target_mode"),
         "targets_sha256": config["targets_sha256"],
         "prediction_sha256": digest(output),
         "source_manifest_sha256": metadata["source_manifest_sha256"],

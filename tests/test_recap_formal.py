@@ -27,7 +27,7 @@ def test_formal_plan_is_blocked_and_local_inputs_are_not_assumed(tmp_path, monke
     ready = tmp_path / "release.json"
     ready.write_text(json.dumps({**template, "status": "ready"}))
     monkeypatch.setenv("PI05_RECAP_POLICY_RELEASE", str(ready))
-    with pytest.raises(ValueError, match="Return target coverage"):
+    with pytest.raises(ValueError, match="accepted Advantage"):
         build_config()
 
 
@@ -66,6 +66,7 @@ def test_value_promotion_stops_before_using_any_checkpoint():
     from scripts.recap_formal import assess
 
     plan = validate_plan(DEFAULT_PLAN)
+    plan["value_target_review"] = {"status": "blocked", "reason": "negative feedback coverage regression"}
     result = assess(plan, "value", "not-a-checkpoint", "not-a-score-file")
     assert not result["accepted"]
     assert "negative feedback" in result["reason"]

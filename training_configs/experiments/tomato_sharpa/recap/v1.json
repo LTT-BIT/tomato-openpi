@@ -10,5 +10,6 @@
     "failure_penalty": 1.0,
     "discount_per_second": 0.95,
     "lookahead_steps": 50
-  }
+  },
+  "target_mode": "nstep_td"
 }
