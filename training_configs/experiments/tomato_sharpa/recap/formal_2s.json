@@ -1,0 +1,192 @@
+{
+  "schema": "recap-formal-plan-v1",
+  "experiment": "franka_sharpa_recap_2s_s0",
+  "auto_start": false,
+  "dataset_root": "/mnt/data/train_platform/datasets/tomato_sharpa/normal/dagger/RECAP/local/2.0s/v1-20261209",
+  "dataset_manifest_sha256": "d862b0c8b00f3c669225b02612f556ed5f9a4b56c54b14911ed0e198949b1e95",
+  "inputs_root": "/mnt/data/users/mengxiang/workspace/recap-standard-v2-20261209",
+  "original_feature_sha256": "1796caf5ba01ed1da603b1fc85c7a9b2e713a8100c5e583914e5bfab6d827f67",
+  "backbone_sha256": "e6b88370fb07f767d5141428d40d2440120c66862631c5f07644971644e50a43",
+  "norm_sha256": "fa0683198f0b9aae888454fbddf80fdf0f1b3b2f44ed36f516e139323dd8304d",
+  "reward_recipe": "training_configs/experiments/tomato_sharpa/recap/v1.json",
+  "execution": {
+    "head_preferred_host": "local RTX 5090",
+    "local_input_status": "requires_verified_offline_bundle_or_readonly_remote_access",
+    "policy_host": "server; GPU allocation not selected",
+    "source_data_readonly": true,
+    "original_cache_readonly": true,
+    "logging": "local metrics and W&B offline",
+    "local_python": "/home/user/sharpa-pi05/.venv/bin/python",
+    "local_environment": "Existing tested environment; run with this repository on PYTHONPATH; repository .venv launcher not configured",
+    "head_training_env": {
+      "CUDA_VISIBLE_DEVICES": "0",
+      "JAX_PLATFORMS": "cuda",
+      "XLA_PYTHON_CLIENT_PREALLOCATE": "false",
+      "WANDB_MODE": "offline"
+    }
+  },
+  "split": {
+    "method": "sha256(seed:episode_uid) first8hex modulo5 ==0 is validation",
+    "seed": 0,
+    "train_recordings": 114,
+    "validation_recordings": 26,
+    "quality_train": {
+      "valid": 116823,
+      "negative": 16017,
+      "positive": 100806
+    },
+    "quality_validation": {
+      "valid": 33349,
+      "negative": 3945,
+      "positive": 29404
+    },
+    "return_train": 42033,
+    "return_validation": 9267,
+    "policy_split": "all140; critic validation is not an independent policy test set"
+  },
+  "head": {
+    "input_dim": 2106,
+    "hidden_dim": 256,
+    "outputs": 1,
+    "parameters": 539649,
+    "frozen_vla": true,
+    "optimizer": "Adam",
+    "beta1": 0.9,
+    "beta2": 0.999,
+    "epsilon": 1e-08,
+    "batch_size": 256,
+    "learning_rate": 0.0001,
+    "seed": 0,
+    "evaluation_interval": 100,
+    "checkpoint_policy": "final stage checkpoint; no CLI resume or automatic best-checkpoint selection",
+    "quality": {
+      "command": "train-quality",
+      "steps": 2000,
+      "objective": "balanced BCE",
+      "positive_weight": "16017/100806; computed from training UIDs only",
+      "status": "server_inputs_verified; local_inputs_not_staged"
+    },
+    "value": {
+      "command": "train-value",
+      "steps": 1000,
+      "objective": "Huber delta=1",
+      "initialize": "accepted quality head",
+      "reset_optimizer": true,
+      "status": "blocked_target_coverage_review"
+    },
+    "sampling": "uniform training frames with replacement"
+  },
+  "policy": {
+    "training_mode": "existing gemma_2b_lora and gemma_300m_lora adapters",
+    "batch_size": 32,
+    "fsdp_devices": 8,
+    "num_train_steps": 20000,
+    "num_workers": 0,
+    "sampling_mode": "epoch_shuffle",
+    "action_hz": 30,
+    "action_horizon": 50,
+    "max_token_len": 256,
+    "lr_schedule": {
+      "warmup_steps": 1000,
+      "peak_lr": 1e-05,
+      "decay_steps": 20000,
+      "decay_lr": 1e-06
+    },
+    "optimizer": {
+      "b1": 0.9,
+      "b2": 0.95,
+      "eps": 1e-08,
+      "weight_decay": 1e-10,
+      "clip_gradient_norm": 1.0
+    },
+    "save_interval": 1000,
+    "keep_period": 1000,
+    "log_interval": 10,
+    "condition": "model n-step Advantage >0; inference positive",
+    "capacity_status": "proposed parameters; native multi-GPU backward/optimizer capacity not measured",
+    "seed": 0,
+    "model_seed": 0,
+    "data_seed": 1,
+    "augmentation_seed": 2,
+    "checkpoint_contract": "existing trainer folder numbering; final TrainState.step must be 20000"
+  },
+  "order": [
+    "input_integrity",
+    "quality_head",
+    "quality_acceptance",
+    "return_value_head",
+    "value_acceptance",
+    "full_value_score",
+    "advantage",
+    "policy_release_preflight",
+    "policy_capacity_check",
+    "policy_training",
+    "offline_policy_acceptance",
+    "separate_robot_evaluation"
+  ],
+  "acceptance": {
+    "inputs": {
+      "frames": 626481,
+      "quality_valid": 150172,
+      "return_valid": 51300,
+      "missing": 0,
+      "duplicate": 0,
+      "unknown_as_negative": false
+    },
+    "quality": {
+      "validation_only": true,
+      "threshold": 0.5,
+      "min_balanced_accuracy": 0.6,
+      "min_negative_recall": 0.5,
+      "min_positive_recall": 0.5,
+      "max_balanced_bce_exclusive": 0.6931471805599453
+    },
+    "value": {
+      "validation_only": true,
+      "mae_below_training_median_constant": true,
+      "rmse_below_training_mean_constant": true,
+      "all_predictions_finite": true,
+      "target_coverage_review_required": true,
+      "nonzero_target_context_metrics_required_after_review": true
+    },
+    "advantage": {
+      "source": "accepted return-trained head",
+      "diagnostic_only": false,
+      "full_frame_identity_coverage": true,
+      "both_action_supervised_condition_classes_present": true,
+      "invalid_condition_action_weight": 0
+    },
+    "policy_preflight": {
+      "standard_lerobot": true,
+      "input_hashes_match": true,
+      "finite_nonzero_masked_loss": true,
+      "finite_positive_and_negative_actions": true,
+      "distinct_condition_tokens": true,
+      "retain_existing_action_masks_weights_horizons": true,
+      "capacity_check_required": true
+    },
+    "policy_result": {
+      "finite_losses_gradients_parameters": true,
+      "checkpoints_complete": true,
+      "sampling_state_preserved": true,
+      "offline_checks_are_not_closed_loop_success": true,
+      "robot_evaluation_requires_separate_authorization": true
+    },
+    "failure_action": "stop stage promotion; keep artifacts; investigate in a new experiment; never auto-start downstream"
+  },
+  "value_target_review": {
+    "status": "blocked",
+    "observed": {
+      "valid_return": 51300,
+      "nonzero_return": 1043,
+      "nonzero_return_recordings": 4,
+      "negative_feedback_with_valid_return": 0,
+      "positive_feedback_with_valid_return": 1014,
+      "unknown_quality_with_valid_return": 50286,
+      "train_nonzero_return": 801,
+      "validation_nonzero_return": 242
+    },
+    "reason": "No pre-takeover negative feedback frame has a valid MC Return under the current cut/terminal recipe. Predominantly zero targets cannot certify pre/post-takeover value learning.",
+    "required_before_training": "Review and revise training-side return/bootstrapping semantics to cover both feedback contexts while preserving true gaps and terminal semantics; retain one scalar head and read-only published data."
+  }
+}

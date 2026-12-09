@@ -303,3 +303,5 @@ Batch仍为 `(observation, actions, loss_weight, action_weight)`；`batch.recap_
 新版数据通过独立缓存关联视图复用既有626,481帧真实VLA特征；Reward/Return及模型Advantage按新版身份另存，正式策略入口使用标准LeRobot加载并关联整体Advantage条件。未启动正式训练。加载检查可显式 `skip_norm_stats=True`；正式训练仍使用原模型规格、归一化与手臂Delta配置。
 
 Local RECAP版本目录统一使用`窗口/vN-YYYYMMDD`（北京时间）；新版本递增，相同生成指纹复用，指纹留在metadata。2秒正式入口为`RECAP/local/2.0s/v1-20261209`，catalog.json记录当前位置；目录重命名不改变数据manifest。
+
+RECAP正式首轮参数和阶段验收见 `training_configs/experiments/tomato_sharpa/recap/formal_2s.json`；`scripts.recap_formal` 只检查、不启动训练。整体质量Head可在本机5090训练，但全量只读输入尚未本地化。回报Value阶段因现有MC Return不覆盖接管前负反馈而等待目标审查，正式策略release模板保持未放行。

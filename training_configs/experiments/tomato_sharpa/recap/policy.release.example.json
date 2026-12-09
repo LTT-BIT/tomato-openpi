@@ -1,0 +1,39 @@
+{
+  "schema": "recap-policy-release-v1",
+  "status": "awaiting_return_target_review_value_acceptance_and_capacity_check",
+  "training_plan_sha256": "5b9bcfa13128143ea716f46ccb140b426f79fb63e4617d4e19815b76225606ce",
+  "dataset_root": "/mnt/data/train_platform/datasets/tomato_sharpa/normal/dagger/RECAP/local/2.0s/v1-20261209",
+  "advantage_root": null,
+  "advantage_metadata_sha256": null,
+  "params": "/mnt/data/users/mengxiang/workspace/recap-feature-cache-v1-20261209/assets/params",
+  "params_sha256": "e6b88370fb07f767d5141428d40d2440120c66862631c5f07644971644e50a43",
+  "model_spec": "/mnt/data/users/mengxiang/workspace/recap-feature-cache-v1-20261209/assets/model.json",
+  "model_spec_sha256": "dcd7ae247355d733c598be8fd5302c72313bd525b0343b6b62a4ed5a04da5d8a",
+  "norm_file": "/mnt/data/users/mengxiang/workspace/recap-feature-cache-v1-20261209/assets/norm_stats.json",
+  "norm_sha256": "fa0683198f0b9aae888454fbddf80fdf0f1b3b2f44ed36f516e139323dd8304d",
+  "experiment": "franka_sharpa_recap_2s_lora_b32_s20000_s0",
+  "checkpoint_base_dir": "/mnt/data/users/mengxiang/workspace/recap-formal-2s-s0/checkpoints",
+  "batch_size": 32,
+  "fsdp_devices": 8,
+  "num_train_steps": 20000,
+  "lr_schedule": {
+    "warmup_steps": 1000,
+    "peak_lr": 1e-05,
+    "decay_steps": 20000,
+    "decay_lr": 1e-06
+  },
+  "optimizer": {
+    "b1": 0.9,
+    "b2": 0.95,
+    "eps": 1e-08,
+    "weight_decay": 1e-10,
+    "clip_gradient_norm": 1.0
+  },
+  "save_interval": 1000,
+  "keep_period": 1000,
+  "log_interval": 10,
+  "seed": 0,
+  "model_seed": 0,
+  "data_seed": 1,
+  "augmentation_seed": 2
+}

@@ -367,6 +367,14 @@ def test_formal_actor_release_and_native_loader_preflight(local_release, tiny_mo
             "norm_file": str(norm),
             "norm_sha256": digest(norm),
             "experiment": "synthetic-policy-check",
+            "lr_schedule": {"warmup_steps": 1, "peak_lr": 1e-5, "decay_steps": 2, "decay_lr": 1e-6},
+            "optimizer": {"clip_gradient_norm": 0.5},
+            "seed": 0,
+            "model_seed": 0,
+            "data_seed": 1,
+            "augmentation_seed": 2,
+            "save_interval": 1,
+            "keep_period": 1,
             "batch_size": 1,
             "fsdp_devices": 1,
             "num_train_steps": 2,
@@ -375,6 +383,10 @@ def test_formal_actor_release_and_native_loader_preflight(local_release, tiny_mo
     monkeypatch.setenv("PI05_RECAP_POLICY_RELEASE", str(release))
     config = build_config()
     report = preflight(config)
+    assert config.lr_schedule.peak_lr == 1e-5
+    assert config.optimizer.clip_gradient_norm == 0.5
+    assert config.data_seed == 1
+    assert config.keep_period == 1
     assert report["frames"] == 8
     assert not report["training_started"]
     view = config.data.create(config.assets_dirs, config.model)
