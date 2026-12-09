@@ -1,5 +1,7 @@
 # 本仓库开发约定
 
+- 2026-12-09用户授权统一新版2秒标准LeRobot入口 `RECAP/local/2.0s/v1-20261209`，直接消费已存整体quality字段；经核验的独立缓存视图复用626481帧真实VLA特征，原缓存及数据只读。正式策略使用LocalRecapDataConfig和模型Advantage条件；单一标量Value Head，Unknown不作负样本。完成离线验证后中文提交推送franka-sharpa-recap，不启动正式训练；诊断Advantage禁止用于正式发布。
+
 - 2026-12-08用户授权在`franka-sharpa-recap`开始RECAP训练开发。直接读取冻结`local01/v1-20261208`现有接管前0/人工纠偏1反馈，按UID/帧归并成整体行为质量目标，只使用一个标量Value Head，不扩展为四部位评价模型。Unknown不作负样本。V1/full/RECAP与原始数据均只读；Reward、Return及Advantage另存训练侧产物，方案见`training_configs/experiments/tomato_sharpa/recap/README.md`。当前不自动启动正式训练、不更新运行中的服务器共享checkout；验证后中文提交并推送对应GitHub分支。
 - 同日用户继续授权实际VLA特征缓存、整体策略条件接入及离线链路仿真；本轮不启动正式训练、不修改原始数据。诊断样本缓存须明确标记范围，不能冒充全量缓存；原生策略正式入口使用模型Advantage，接管0/1直接条件只用于显式离线诊断。始终保持一个整体标量Value Head。
 

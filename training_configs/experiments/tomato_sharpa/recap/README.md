@@ -1,28 +1,16 @@
 # Franka–Sharpa RECAP：整体行为质量与反馈回报
 
-本实验读取冻结的 `local01/v1-20261208`，处理代码基准 `31f5bee`。训练分支为 `franka-sharpa-recap`。现有接管前后局部反馈直接监督整体行为质量；模型始终只有一个标量输出，不按身体部位设置评价头。V1、full、RECAP、视频和来源评价均只读，训练适配产物另存。
+本实验统一使用新版2秒 Local RECAP 标准 LeRobot v2.1 数据。训练分支为 `franka-sharpa-recap`；现有整体局部反馈直接监督一个标量 Value Head。数据、视频、既有VLA权重与原特征缓存均只读，训练产物另存。
 
-## V1 实际标签
+## 新版2秒整体标签
 
-28 服务器入口：
+正式入口：`/mnt/data/train_platform/datasets/tomato_sharpa/normal/dagger/RECAP/local/2.0s/v1-20261209`，manifest SHA256 为 `d862b0c8b00f3c669225b02612f556ed5f9a4b56c54b14911ed0e198949b1e95`。140条录制、626,481帧、30Hz。
 
-```text
-/mnt/data/train_platform/datasets/tomato_sharpa/normal/dagger/local01/v1-20261208
-```
+`data/chunk-000/episode_*.parquet` 已存储 `quality_label`、`quality_known`、`quality_conflict`。训练准备直接消费这些整体字段，不从底层部位数组重新归并；按 `meta/episodes.jsonl` 的 `source_episode_uid` 和 `source_frame_index` 对齐。0为有效接管前2秒窗口的策略负反馈，1为有效人工纠偏正反馈。0有19,962帧、1有130,210帧，有效共150,172帧；Unknown为476,309帧，冲突0。发布文件中Unknown为NaN、known=false；派生Arrow文件可使用null，质量损失权重始终为0。保留原始窗口、动作掩码、权重和Horizon，不重新标注。
 
-该版 manifest SHA256 为 `ea27442d5fd0bc17ec25e96cc452a2c940f369d118abb8abee2b2d68dae65359`。
+## 复用全量特征缓存
 
-| 文件 | 字段 | 含义 |
-| --- | --- | --- |
-| `samples/local01_labels.parquet` | `episode_uid`、`source_frame_index`、`source_timestamp` | 全部626,481帧的录制身份、帧号和源时钟 |
-| 同上 | `local01_condition`、`local01_known` | 原底层数组；0=接管前策略行为负候选，1=人工纠偏正候选；Unknown=null且known=false |
-| `samples/local01_candidates.parquet` | `local01_condition`、`local01_known`、`label_source`、`label_quality` | 展开的有效候选；标签来源为`policy_prewindow_observed_takeover_part`或`observed_human_existing_bc_mask`；语义为行为弱反馈 |
-| `value/episode_value_index.parquet` | `observation_reference`、`state_reference`、`task_prompt`、`coarse_stage` | 对齐的图像、状态和语言引用 |
-| 同上 | `scalar_reward`、`return_target` | V1尚未赋值；训练侧单独计算 |
-
-标签已经生成，直接使用。按 `(episode_uid, source_frame_index)` 归并后，0有**9,928帧**，1有**130,210帧**，有效共**140,138帧**；Unknown有**486,343帧**，0/1冲突为0。候选文件的280,694行包含重复帧标签，不能当作280,694个独立整体行为样本。
-
-归并规则只有一条：同帧已知标签一致时取该0/1，重复标签不增加权重；全Unknown时不产生质量目标；冲突时屏蔽该帧。训练侧字段为`quality_label`、`quality_known`、`quality_conflict`。不重做接管窗口、不重新标注、不分别统计部位。Unknown保留null且质量损失权重为0，绝不填成负类0。
+原626,481帧缓存不含标签，继续只读复用。`scripts.recap bind-features` 生成独立的元数据视图，核对新发布manifest、缓存完成证明、全部UID/帧顺序、源状态/时间戳/任务指令/图像掩码、视频映射及内容哈希。视图只引用原内存映射数组，不复制或修改5.28GB特征。`binding.json` 同时记录原缓存与新数据的真实指纹，Head/评分使用该视图，不能将旧缓存manifest改成新值来绕过校验。
 
 ## 单标量模型及训练顺序
 
@@ -53,7 +41,7 @@ bash scripts/python.sh -m scripts.recap_full_cache verify \
 
 默认强制核对626,481帧。`integrity-report.json` 记录完整覆盖、有限值、文件 SHA 和只读来源检查。若原索引目录由外部操作移走，可以在独立输入树使用所有文件哈希与冻结 V1 完全一致的已有索引副本，保持其原始 full 来源引用；不向原目录写回、重标注或重新封包。
 
-训练器读取 v2 缓存时保留内存映射，核对缓存与反馈身份，保存 Head、优化器、采样 RNG/step、实际英文 prompt、实验名、归一化指纹及本地/W&B offline 日志。
+训练器读取 v2 缓存或其新版关联视图时保留内存映射，核对缓存与反馈身份，保存 Head、优化器、采样 RNG/step、实际英文 prompt、实验名、归一化指纹及本地/W&B offline 日志。
 
 ## Reward → Return → Value → Advantage
 
@@ -84,11 +72,11 @@ A_t = sum(k=0..n-1, gamma**k * r_(t+k)) + gamma**n * V_(t+n) - V_t
 
 默认50步，在30Hz下约1.67秒。遇真实终点时去掉后继Value；遇断口、F04、未知尾部或不完整窗口则按有效性屏蔽，不跨UID bootstrap。输出`advantage`、`advantage_valid`、`improvement_condition=(advantage>0)`；分类阶段checkpoint不能生成Advantage。
 
-策略训练已通过 `RecapPolicyDataset` 接入现有 `data_loader`、`scripts.train` 原生 JAX/FSDP 优化器及可复现采样路径。整帧条件进入任务文本：`Behavior quality: positive. <task>` 或 `Behavior quality: negative. <task>`；训练与推理共用同一拼接及分词函数，超过 token 预算明确报错。推理 API `conditioned_actions` 默认使用正条件，返回规范58维目标，不发送机器人指令。
+正式策略训练使用 `LocalRecapDataConfig` → 标准 `LeRobotDataset` → 原生 `data_loader/scripts.train` JAX/FSDP 路径。旧 `RecapPolicyDataset` 仅保留历史诊断兼容，不再由正式配置选择。按UID/源帧关联模型导出的Advantage，必须完整覆盖发布版本且条件等于Advantage的符号。无效Advantage保持无条件并将动作损失权重置0；不以quality_label替代策略条件。Advantage身份进入可复现采样记录。整帧条件进入任务文本：`Behavior quality: positive. <task>` 或 `Behavior quality: negative. <task>`；训练与推理共用同一拼接及分词函数，超过 token 预算明确报错。推理 API `conditioned_actions` 默认使用正条件，返回规范58维目标，不发送机器人指令。
 
 动作监督直接沿用 full 包现有的 `recap.action_mask/action_weight/max_horizon`，兼容旧 `dagger.*` 命名；同一全局条件不会制造缺失的动作真值。动作窗口在物理末尾、源时钟断口、既有阶段/接管边界及维度无效区间停止。负条件仍使用正常的非负流匹配损失。Unknown 不补成负条件。人工纠偏标签和模型 Advantage 分别留存。
 
-正式策略配置 `training_configs.experiments.tomato_sharpa.recap.policy` 只接受已绑定 V1 的模型 Advantage 产物。`local-feedback` 入口只供离线诊断，正式 preflight 会拒绝。原 BC 默认训练入口保持原行为。
+正式策略配置 `training_configs.experiments.tomato_sharpa.recap.policy` 只接受已绑定 V1 的模型 Advantage 产物。带 `diagnostic_only=true` 的Advantage只供显式离线检查，正式配置/transform/preflight均拒绝。原 BC 默认训练入口保持原行为。
 
 [RECAP原论文](https://arxiv.org/html/2511.14759v1#S4)提供价值估计、n-step advantage与优势条件策略的框架。本实验采用局部接管反馈奖励和单标量Head；论文的任务时间奖励与201档分布价值属于其具体实现。当前代码和产物应按本实验目标命名，不声称复现论文全部配置。
 
@@ -97,28 +85,27 @@ A_t = sum(k=0..n-1, gamma**k * r_(t+k)) + gamma**n * V_(t+n) - V_t
 下列命令只在显式执行时运行各自阶段。数据检查不会开训；所有输出路径均应位于训练缓存/实验目录。
 
 ```bash
-V1=/mnt/data/train_platform/datasets/tomato_sharpa/normal/dagger/local01/v1-20261208
+V1=/mnt/data/train_platform/datasets/tomato_sharpa/normal/dagger/RECAP/local/2.0s/v1-20261209
 RECIPE=training_configs/experiments/tomato_sharpa/recap/v1.json
 bash scripts/python.sh -m scripts.recap audit --v1 "$V1"
 bash scripts/python.sh -m scripts.recap prepare --v1 "$V1" --output .cache/recap/feedback-v1
 
-# VLA_PARAMS、NORM_FILE 指向实际匹配权重的只读资产；LoRA须使用匹配模型结构。
-MODEL_SPEC=training_configs/experiments/tomato_sharpa/recap/model.example.json
-bash scripts/python.sh -m scripts.recap extract-features --v1 "$V1" \
-  --params "$VLA_PARAMS" --model-spec "$MODEL_SPEC" --norm-file "$NORM_FILE" \
-  --output .cache/recap/features-v2 --extraction-batch-size 2
-# 中断后在相同参数和输出目录加 --resume；不提供 --selection 才是全量范围。
+# 已有缓存保持只读；生成经过核验的新版数据关联视图。
+ORIGINAL_FEATURES=/mnt/data/users/mengxiang/workspace/recap-feature-cache-v1-20261209/features-full-v1
+bash scripts/python.sh -m scripts.recap bind-features --v1 "$V1" \
+  --features "$ORIGINAL_FEATURES" --output .cache/recap/features-2s-bound
+# 下列train命令是显式开训入口；准备和离线检查不自动执行它们。
 bash scripts/python.sh -m scripts.recap train-quality \
-  --features .cache/recap/features-v2 --feedback .cache/recap/feedback-v1 \
+  --features .cache/recap/features-2s-bound --feedback .cache/recap/feedback-v1 \
   --output checkpoints/recap/quality-v1
 
 bash scripts/python.sh -m scripts.recap targets --v1 "$V1" \
   --feedback .cache/recap/feedback-v1 --recipe "$RECIPE" --output .cache/recap/targets-v1
 bash scripts/python.sh -m scripts.recap train-value \
-  --features .cache/recap/features-v2 --feedback .cache/recap/feedback-v1 \
+  --features .cache/recap/features-2s-bound --feedback .cache/recap/feedback-v1 \
   --targets .cache/recap/targets-v1 --initialize-head checkpoints/recap/quality-v1 \
   --output checkpoints/recap/value-v1
-bash scripts/python.sh -m scripts.recap score --features .cache/recap/features-v2 \
+bash scripts/python.sh -m scripts.recap score --features .cache/recap/features-2s-bound \
   --checkpoint checkpoints/recap/value-v1 --output .cache/recap/value-v1.parquet
 bash scripts/python.sh -m scripts.recap advantage --targets .cache/recap/targets-v1 \
   --predictions .cache/recap/value-v1.parquet --output .cache/recap/advantage-v1
@@ -128,10 +115,10 @@ bash scripts/python.sh -m scripts.recap advantage --targets .cache/recap/targets
 
 `PI05_RECAP_POLICY_RELEASE` 指向训练侧新建的 JSON，schema 为 `recap-policy-release-v1`，必须明确包含：
 
-- `v1_root`、`advantage_root`、`advantage_metadata_sha256`；
+- `dataset_root`（新版2秒标准LeRobot根目录）、`advantage_root`、`advantage_metadata_sha256`；
 - `params`（Orbax params目录）、`params_sha256`（`checkpoint_identity` 计算的完整权重指纹）；
 - `model_spec`、`model_spec_sha256`、`norm_file`、`norm_sha256`；
-- `experiment`、`batch_size`、`fsdp_devices`、`num_train_steps`，及可选 `source_map_file`。
+- `experiment`、`batch_size`、`fsdp_devices`、`num_train_steps`。
 
 发布 JSON 绑定的模型/统计/Advantage 变化时直接拒绝；权重加载再次严格核对完整叶子集合、形状和 LoRA。checkpoint 保存正条件协议及原统计文件。只检查命令不会开训：
 
@@ -143,7 +130,7 @@ PI05_RECAP_POLICY_RELEASE=/path/to/new/policy-release.json \
 
 当前原生入口使用 `epoch_shuffle` 和 `num_workers=0`，继承现有 checkpoint/optimizer/采样位置恢复与 FSDP。正式训练仍需用户另行启动。
 
-## 离线链路仿真
+## 历史V1诊断兼容入口
 
 ```bash
 bash scripts/python.sh -m scripts.recap_simulation --v1 "$V1" \
@@ -167,3 +154,17 @@ bash scripts/python.sh -m scripts.recap_simulation --v1 "$V1" \
 原发布索引路径在任务期间被外部移走，实际提取使用独立只读输入树 `/mnt/data/users/mengxiang/workspace/recap-frozen-inputs-20261209/local01/v1-20261208`。其17个索引文件与原冻结副本逐字节一致，manifest仍为 `ea27442d5fd0bc17ec25e96cc452a2c940f369d118abb8abee2b2d68dae65359`，原full引用未改写。前后核验1,241个原full源文件内容不变；全部1,258个提取输入的内容及修改属性核验通过（读取时间不参与比较）。未向原数据目录写回或恢复文件。
 
 机器可读验收记录包括缓存内 `integrity-report.json`，同级工作根目录的 `source-integrity-after.json`、`direct-sample-verification.json` 和 `completion-report.json`；本机核对副本位于 `.cache/recap/full-v1-20261209/`，不提交数据、权重或缓存。全部帧均缓存，包括Unknown；特征不读取反馈0/1，因此后续训练侧“接管前2秒标为0”的派生标签可复用这份缓存，Unknown仍不作负样本。保持一个整体标量Value Head。本次仅完成特征提取与验收，未启动正式训练。
+
+
+## 标准入口的有限离线验收
+
+`scripts.recap_standard_check` 显式读取已准备的新版反馈/Return和缓存关联视图。单一诊断Head只执行4步质量BCE＋4步Return回归，再导出诊断Value/Advantage；不会调用正式训练入口，策略优化器更新数为0。使用标准LeRobot真实帧重编码32帧，与既有缓存逐值比较，检查原生Batch的整体标量监督和真实条件策略前向。所有诊断产物标记 `diagnostic_only`，禁止用于正式策略发布。
+
+```bash
+bash scripts/python.sh -m scripts.recap_standard_check --dataset-root "$V1" \
+  --features /path/to/features-2s-bound --feedback /path/to/feedback-2s \
+  --targets /path/to/targets-2s --params "$VLA_PARAMS" \
+  --model-spec "$MODEL_SPEC" --norm-file "$NORM_FILE" --output /path/to/new-offline-check
+```
+
+2026-12-09 真实新版全量验收：缓存关联覆盖626,481帧；整体监督150,172帧（0为19,962、1为130,210），有效MC Return为51,300帧。独立目录 `/mnt/data/users/mengxiang/workspace/recap-standard-v2-20261209` 保存 `features-bound`、`feedback`、`targets`；这些是正式训练前的只读输入关联/训练侧派生产物。`offline-check-final/report.json` 记录标准LeRobot的32帧重编码最大误差0、原生4项Batch及 `(2,)` 整体监督、单一诊断Head的8步更新和有限条件策略前向损失（1.1757878）。诊断Advantage的525,383个有效值只验证链路，不代表正式训练结果，也不得作为正式策略发布输入。策略优化器更新数0，未启动正式训练。

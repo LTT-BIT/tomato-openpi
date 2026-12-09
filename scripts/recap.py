@@ -28,6 +28,7 @@ def main():
             "score",
             "advantage",
             "extract-features",
+            "bind-features",
         ],
     )
     parser.add_argument("--v1")
@@ -53,6 +54,7 @@ def main():
     args = parser.parse_args()
     requirements = {
         "audit": ["v1"],
+        "bind-features": ["v1", "features", "output"],
         "extract-features": ["v1", "params", "model_spec", "norm_file", "output"],
         "prepare": ["v1", "output"],
         "targets": ["v1", "feedback", "output", "recipe"],
@@ -64,7 +66,11 @@ def main():
     for key in requirements[args.command]:
         if not getattr(args, key):
             parser.error(f"{args.command} requires --{key}")
-    if args.command == "extract-features":
+    if args.command == "bind-features":
+        from openpi.training.recap_dataset import bind_features
+
+        report = bind_features(args.v1, args.features, args.output)
+    elif args.command == "extract-features":
         from openpi.training.recap_features import extract_features
 
         report = extract_features(

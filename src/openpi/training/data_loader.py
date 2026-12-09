@@ -333,8 +333,8 @@ def create_torch_dataset(
         local_recap = "recap.local01_known" in dataset_meta.features
         if local_recap != data_config.recap_local:
             raise ValueError("Local RECAP requires recap_local=True and standard local-recap-lerobot-v1 data")
-        if local_recap and dataset_meta.info.get('local_recap_format') != 'local-recap-lerobot-v1':
-            raise ValueError('Unsupported Local RECAP LeRobot protocol')
+        if local_recap and dataset_meta.info.get("local_recap_format") != "local-recap-lerobot-v1":
+            raise ValueError("Unsupported Local RECAP LeRobot protocol")
         if "dagger.action_mask" in dataset_meta.features:
             raise ValueError("DAgger data requires the mask-aware Sharpa BC adapter")
         action_hz = data_config.action_hz or dataset_meta.fps
@@ -467,9 +467,17 @@ def transform_dataset(dataset: Dataset, data_config: _config.DataConfig, *, skip
         *data_config.model_transforms.inputs,
     ]
     if data_config.recap_local:
+        from openpi.training.local_recap import AdvantageCondition
         from openpi.training.local_recap import PreserveLocalSupervision
 
-        return TransformedDataset(dataset, [PreserveLocalSupervision(_transforms.compose(pipeline))])
+        conditioner = None
+        if data_config.recap_advantage_root:
+            conditioner = AdvantageCondition(
+                data_config.lerobot_datasets[0].root,
+                data_config.recap_advantage_root,
+                data_config.recap_advantage_metadata_sha256,
+            )
+        return TransformedDataset(dataset, [PreserveLocalSupervision(_transforms.compose(pipeline), conditioner)])
     if getattr(data_config, "dagger_bc", False):
         from openpi.training.dagger_bc import PreserveSupervision
 
@@ -1015,9 +1023,12 @@ class DataLoaderImpl(DataLoader):
                 from openpi.training.local_recap import LocalRecapBatch
 
                 yield LocalRecapBatch(
-                    _model.Observation.from_dict(batch),batch['actions'],
-                    batch.get('loss_weight',np.ones(batch['actions'].shape[0],np.float32)),
-                    batch['bc_action_weight'],batch['recap_supervision'])
+                    _model.Observation.from_dict(batch),
+                    batch["actions"],
+                    batch.get("loss_weight", np.ones(batch["actions"].shape[0], np.float32)),
+                    batch["bc_action_weight"],
+                    batch["recap_supervision"],
+                )
                 continue
             if "bc_action_weight" in batch:
                 yield (

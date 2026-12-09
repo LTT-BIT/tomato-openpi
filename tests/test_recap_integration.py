@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 import json
+from pathlib import Path
 
 import cv2
 import flax.nnx as nnx
@@ -14,6 +15,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
+from openpi import transforms
 from openpi.models import pi0_config
 from openpi.models import siglip
 from openpi.models.tokenizer import PaligemmaTokenizer
@@ -322,13 +324,12 @@ def test_condition_validation_and_strict_token_budget():
     assert tokenizer.tokenize("Harvest tomatoes", np.zeros(58))[0].shape == (4,)
 
 
-def test_formal_actor_release_and_native_loader_preflight(real_io, tiny_model, tmp_path, monkeypatch):
+def test_formal_actor_release_and_native_loader_preflight(local_release, tiny_model, tmp_path, monkeypatch):
     from scripts.run_training import preflight
     from training_configs.experiments.tomato_sharpa.recap.policy import build_config
 
-    v1, norm = real_io
+    v1, norm = local_release
     _, _, params, spec = tiny_model
-    source = V1Reader(v1)
     artifact = tmp_path / "training/advantage"
     artifact.mkdir()
     pq.write_table(
@@ -338,6 +339,7 @@ def test_formal_actor_release_and_native_loader_preflight(real_io, tiny_model, t
                 "source_frame_index": list(range(8)),
                 "improvement_condition": [0, 0, 0, 1, 1, 1, None, None],
                 "advantage_valid": [True] * 6 + [False] * 2,
+                "advantage": [-1.0] * 3 + [1.0] * 3 + [None] * 2,
             }
         ),
         artifact / "advantage.parquet",
@@ -346,17 +348,16 @@ def test_formal_actor_release_and_native_loader_preflight(real_io, tiny_model, t
         artifact / "metadata.json",
         {
             "schema": "recap-scalar-advantage-v1",
-            "source_manifest_sha256": source.fingerprint,
+            "source_manifest_sha256": digest(v1 / "manifest.json"),
             "advantage_sha256": digest(artifact / "advantage.parquet"),
         },
     )
-    source.close()
     release = tmp_path / "training/policy-release.json"
     write_json(
         release,
         {
             "schema": "recap-policy-release-v1",
-            "v1_root": str(v1),
+            "dataset_root": str(v1),
             "advantage_root": str(artifact),
             "advantage_metadata_sha256": digest(artifact / "metadata.json"),
             "model_spec": str(spec),
@@ -374,13 +375,13 @@ def test_formal_actor_release_and_native_loader_preflight(real_io, tiny_model, t
     monkeypatch.setenv("PI05_RECAP_POLICY_RELEASE", str(release))
     config = build_config()
     report = preflight(config)
-    assert report["training_frames"] == 6
+    assert report["frames"] == 8
     assert not report["training_started"]
-    loader = data_loader.create_data_loader(config, shuffle=False, num_batches=1)
-    batch = next(iter(loader))
-    assert len(batch) == 4
-    assert batch[1].shape == (1, 3, 58)
-    assert batch[3].shape == (1, 3, 58)
+    view = config.data.create(config.assets_dirs, config.model)
+    assert view.recap_local
+    assert not getattr(view, "recap_policy", False)
+    assert view.recap_advantage_root == str(artifact)
+    assert all(t.reject_truncation for t in view.model_transforms.inputs if hasattr(t, "reject_truncation"))
 
 
 def test_batched_decode_matches_individual_nearest_pts_reads(real_io, tiny_model):
@@ -430,3 +431,174 @@ def test_full_shard_merge_checks_exact_coverage_and_source_integrity(real_io, ti
     np.save(shard["indices"], indices[::-1])
     with pytest.raises(ValueError, match="plan was altered"):
         merge(v1, work, tmp_path / "training/corrupt-merge")
+
+
+@pytest.fixture
+def local_release(real_io, tmp_path):
+    import shutil
+
+    v1, norm = real_io
+    root = tmp_path / "published/RECAP/local/2.0s/v1-test"
+    shutil.copytree(v1, root)
+    source = Path(json.loads((v1 / "lineage/source_mapping.json").read_text())["episodes"]["synthetic-uid"]["dataset"])
+    table = pq.read_table(source / "data/episode_000000.parquet")
+    labels = [1.0, 0.0, 0.0, 1.0, 1.0, 1.0, np.nan, np.nan]
+    for name, values in {
+        "source_frame_index": list(range(8)),
+        "quality_label": labels,
+        "quality_known": [True] * 6 + [False] * 2,
+        "quality_conflict": [False] * 8,
+        "observation.image_available": [[True] * 4] * 8,
+    }.items():
+        table = table.append_column(name, pa.array(values))
+    (root / "data/chunk-000").mkdir(parents=True)
+    pq.write_table(table, root / "data/chunk-000/episode_000000.parquet")
+    info = {
+        "schema": "local01-evidence-v1",
+        "local_recap_format": "local-recap-lerobot-v1",
+        "fps": 30,
+        "chunks_size": 1000,
+        "total_frames": 8,
+        "total_episodes": 1,
+        "data_path": "data/chunk-{episode_chunk:03d}/episode_{episode_index:06d}.parquet",
+        "video_path": "videos/chunk-{episode_chunk:03d}/{video_key}/episode_{episode_index:06d}.mp4",
+    }
+    write_json(root / "meta/info.json", info)
+    (root / "meta/episodes.jsonl").write_text(
+        json.dumps({"episode_index": 0, "source_episode_uid": "synthetic-uid", "length": 8}) + "\n"
+    )
+    (root / "meta/tasks.jsonl").write_text(json.dumps({"task_index": 0, "task": "Harvest tomatoes"}) + "\n")
+    write_json(root / "meta/generation.json", {"config": {"negative_window_s": 2.0}})
+    for original, new in [
+        ("cam0", "head"),
+        ("cam1", "wrist_right"),
+        ("cam2", "wrist_left"),
+        ("interaction", "interaction"),
+    ]:
+        link = root / f"videos/chunk-000/observation.images.{new}/episode_000000.mp4"
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(source / f"videos/observation.images.{original}/episode_000000.mp4")
+    files = []
+    for p in sorted(root.rglob("*")):
+        if not p.is_file() or p.name in ("manifest.json", "_SUCCESS"):
+            continue
+        item = {"path": p.relative_to(root).as_posix(), "size": p.stat().st_size, "sha256": digest(p)}
+        if p.is_symlink():
+            item.update(
+                target=str(p.resolve()),
+                source_manifest=str(source / "checksums.sha256"),
+                source_manifest_sha256=digest(source / "checksums.sha256"),
+                source_relative=p.resolve().relative_to(source).as_posix(),
+            )
+        files.append(item)
+    write_json(root / "manifest.json", {"files": files})
+    write_json(root / "_SUCCESS", {"manifest_sha256": digest(root / "manifest.json")})
+    return root, norm
+
+
+def test_stored_scalar_labels_and_readonly_cache_binding(real_io, local_release, tiny_model, tmp_path):
+    from openpi.training.recap import read_feedback
+    from openpi.training.recap_dataset import bind_features
+    from openpi.training.recap_head import load_features
+
+    original, norm = real_io
+    local, _ = local_release
+    _, _, params, spec = tiny_model
+    cache = tmp_path / "training/original-features"
+    extract_features(original, params, spec, norm, cache, batch_size=3)
+    before = digest(cache / "metadata.json"), digest(cache / "features.npy")
+    feedback, report = read_feedback(local)
+    # The stored scalar field wins over the legacy source slot on frame zero.
+    assert feedback["quality_label"][0].as_py() == 1
+    assert report["valid_frames"] == 6
+    assert report["negative_frames"] == 2
+    view = tmp_path / "training/bound-features"
+    bind_features(local, cache, view)
+    x, uids, frames, meta = load_features(view)
+    assert isinstance(x, np.memmap)
+    assert meta["source_manifest_sha256"] == digest(local / "manifest.json")
+    assert before == (digest(cache / "metadata.json"), digest(cache / "features.npy"))
+    assert not (view / "features.npy").exists()
+    binding = json.loads((view / "binding.json").read_text())
+    binding["rows"] = 9
+    write_json(view / "binding.json", binding)
+    with pytest.raises(ValueError, match="binding proof"):
+        load_features(view)
+
+
+def test_standard_advantage_join_never_uses_quality_as_condition(local_release, tmp_path):
+    from openpi.training.local_recap import AdvantageCondition
+    from openpi.training.local_recap import PreserveLocalSupervision
+
+    root, _ = local_release
+    artifact = tmp_path / "training/advantage"
+    artifact.mkdir()
+    pq.write_table(
+        pa.table(
+            {
+                "episode_uid": ["synthetic-uid"] * 8,
+                "source_frame_index": range(8),
+                "advantage": [-0.2, 0.2] + [None] * 6,
+                "advantage_valid": [True, True] + [False] * 6,
+                "improvement_condition": [0, 1] + [None] * 6,
+            }
+        ),
+        artifact / "advantage.parquet",
+    )
+    write_json(
+        artifact / "metadata.json",
+        {
+            "schema": "recap-scalar-advantage-v1",
+            "source_manifest_sha256": digest(root / "manifest.json"),
+            "advantage_sha256": digest(artifact / "advantage.parquet"),
+        },
+    )
+    condition = AdvantageCondition(root, artifact, digest(artifact / "metadata.json"))
+    raw = {
+        "prompt": "Harvest tomatoes",
+        "episode_index": 0,
+        "source_frame_index": 0,
+        "quality_label": 1.0,
+        "quality_known": True,
+        "quality_conflict": False,
+        "action": np.ones((3, 58)),
+        "recap.local01_condition": np.ones(4),
+        "recap.local01_known": np.ones(4, bool),
+        "recap.max_horizon": np.ones(4, int) * 3,
+        "recap.action_mask": np.ones(58, bool),
+        "recap.action_weight": np.full(58, 0.25),
+    }
+    transform = PreserveLocalSupervision(lambda d: {"actions": d["action"], "prompt": d["prompt"]}, condition)
+    result = transform(raw)
+    assert "negative" in result["prompt"]
+    assert result["bc_action_weight"].sum() == 0.25 * 3 * 58
+    result = transform({**raw, "source_frame_index": 2})
+    assert result["prompt"] == "Harvest tomatoes"
+    assert result["bc_action_weight"].sum() == 0
+    assert not result["recap_supervision"]["condition_valid"]
+    view = cfg.DataConfig(
+        repo_id="fake",
+        recap_local=True,
+        recap_advantage_root=str(artifact),
+        recap_advantage_metadata_sha256=digest(artifact / "metadata.json"),
+        lerobot_datasets=(cfg.LeRobotDatasetSpec(repo_id="test/recap", root=str(root)),),
+        data_transforms=transforms.Group(inputs=[lambda d: {"actions": d["action"], "prompt": d["prompt"]}]),
+    )
+    standard = data_loader.transform_dataset([raw, {**raw, "source_frame_index": 2}], view)
+    assert "negative" in standard[0]["prompt"]
+    assert standard[1]["bc_action_weight"].sum() == 0
+    metadata = json.loads((artifact / "metadata.json").read_text())
+    write_json(artifact / "metadata.json", {**metadata, "diagnostic_only": True})
+    with pytest.raises(ValueError, match="Diagnostic Advantage"):
+        AdvantageCondition(root, artifact, digest(artifact / "metadata.json"))
+    write_json(artifact / "metadata.json", metadata)
+    # A forged condition disagreeing with Advantage must fail even with fresh checksums.
+    table = pq.read_table(artifact / "advantage.parquet").set_column(
+        4, "improvement_condition", pa.array([1, 1] + [None] * 6)
+    )
+    pq.write_table(table, artifact / "advantage.parquet")
+    meta = json.loads((artifact / "metadata.json").read_text())
+    meta["advantage_sha256"] = digest(artifact / "advantage.parquet")
+    write_json(artifact / "metadata.json", meta)
+    with pytest.raises(ValueError, match="scalar sign"):
+        AdvantageCondition(root, artifact, digest(artifact / "metadata.json"))

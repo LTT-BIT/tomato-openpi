@@ -144,6 +144,16 @@ def _source_identity(data_config: _config.DataConfig, source: Any) -> tuple[dict
 
     return {
         **({"task_view": view_identity} if view_identity is not None else {}),
+        **(
+            {
+                "recap_advantage_metadata_sha256": data_config.recap_advantage_metadata_sha256,
+                "recap_advantage_payload_sha256": file_sha256(
+                    pathlib.Path(data_config.recap_advantage_root) / "advantage.parquet"
+                ),
+            }
+            if data_config.recap_advantage_root
+            else {}
+        ),
         "repo_id": spec.repo_id,
         "frames": len(source),
         "episodes": info["total_episodes"],

@@ -25,6 +25,12 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def published_tree(root):
+    root = Path(root).resolve()
+    source = json.loads((root / "meta/info.json").read_text()).get("source_root")
+    return Path(source).resolve().parent if source else root.parent.parent
+
+
 def verify_v1(root):
     """Verify the published completion proof and every indexed payload, read-only."""
     root = Path(root).resolve(strict=True)
@@ -39,22 +45,25 @@ def verify_v1(root):
     for item in json.loads(manifest.read_text())["files"]:
         path = root / item["path"]
         linked_video = info.get("local_recap_format") == "local-recap-lerobot-v1" and "target" in item
-        if Path(item['path']).is_absolute() or '..' in Path(item['path']).parts:
-            raise ValueError('Unsafe Local RECAP path')
+        if Path(item["path"]).is_absolute() or ".." in Path(item["path"]).parts:
+            raise ValueError("Unsafe Local RECAP path")
         if item["path"] in seen or not path.absolute().is_relative_to(root):
             raise ValueError("Unsafe or duplicate V1 manifest entry")
         seen.add(item["path"])
         if linked_video:
-            if not path.is_symlink() or str(path.resolve()) != item['target'] or not item['path'].startswith('videos/'):
-                raise ValueError('Invalid Local RECAP video link')
-            source_manifest=Path(item['source_manifest'])
-            if digest(source_manifest)!=item['source_manifest_sha256'] or path.stat().st_size!=item['size']:
-                raise ValueError('Linked source publication changed')
-            entries={name:sha for sha,name in (l.split('  ',1) for l in source_manifest.read_text().splitlines())}
-            if entries.get(item['source_relative'])!=item['sha256']:raise ValueError('Linked video identity changed')
+            if not path.is_symlink() or str(path.resolve()) != item["target"] or not item["path"].startswith("videos/"):
+                raise ValueError("Invalid Local RECAP video link")
+            source_manifest = Path(item["source_manifest"])
+            if digest(source_manifest) != item["source_manifest_sha256"] or path.stat().st_size != item["size"]:
+                raise ValueError("Linked source publication changed")
+            entries = {
+                name: sha for sha, name in (line.split("  ", 1) for line in source_manifest.read_text().splitlines())
+            }
+            if entries.get(item["source_relative"]) != item["sha256"]:
+                raise ValueError("Linked video identity changed")
             continue
         if path.is_symlink() or not path.resolve().is_relative_to(root):
-            raise ValueError('Unsafe Local RECAP payload')
+            raise ValueError("Unsafe Local RECAP payload")
         if path.stat().st_size != item["size"] or digest(path) != item["sha256"]:
             raise ValueError(f"V1 payload changed: {item['path']}")
     if not {LABELS, CANDIDATES, VALUE_INDEX, "meta/info.json", "meta/protocol.json"} <= seen:
@@ -86,23 +95,32 @@ def read_feedback(root):
     """Return one row per recorded frame and a small requested label inventory."""
     root = Path(root)
     fingerprint = verify_v1(root)
-    table = pq.read_table(root / LABELS)
-    labels, known, conflict = global_feedback(
-        table["local01_condition"].to_pylist(), np.asarray(table["local01_known"].to_pylist(), dtype=bool)
-    )
-    uids = table["episode_uid"].to_pylist()
-    frames = table["source_frame_index"].to_numpy()
-    if len(set(zip(uids, frames, strict=True))) != len(table):
-        raise ValueError("Duplicate UID/frame in V1 feedback")
-    output = table.select(["episode_uid", "source_frame_index", "source_timestamp"])
-    output = output.append_column("quality_label", pa.array(labels, mask=~known, type=pa.float32()))
-    output = output.append_column("quality_known", pa.array(known))
-    output = output.append_column("quality_conflict", pa.array(conflict))
+    local = json.loads((root / "meta/info.json").read_text()).get("local_recap_format")
+    if local == "local-recap-lerobot-v1":
+        from openpi.training.recap_dataset import scalar_feedback
+
+        output = scalar_feedback(root)
+        labels = np.asarray(output["quality_label"], dtype=float)
+        known = np.asarray(output["quality_known"], bool)
+        conflict = np.asarray(output["quality_conflict"], bool)
+        table = output
+    else:
+        table = pq.read_table(root / LABELS)
+        labels, known, conflict = global_feedback(
+            table["local01_condition"].to_pylist(), np.asarray(table["local01_known"].to_pylist(), dtype=bool)
+        )
+        output = table.select(["episode_uid", "source_frame_index", "source_timestamp"])
+        output = output.append_column("quality_label", pa.array(labels, mask=~known, type=pa.float32()))
+        output = output.append_column("quality_known", pa.array(known))
+        output = output.append_column("quality_conflict", pa.array(conflict))
+    keys = list(zip(output["episode_uid"].to_pylist(), output["source_frame_index"].to_pylist(), strict=True))
+    if len(set(keys)) != len(keys):
+        raise ValueError("Duplicate UID/frame in feedback")
     report = {
         "schema": "recap-global-feedback-v1",
         "source_manifest_sha256": fingerprint,
-        "source_file": str(root / LABELS),
-        "published_root": str(root.parent.parent),
+        "source_file": str(root / ("data" if local else LABELS)),
+        "published_root": str(published_tree(root)),
         "total_frames": len(table),
         "negative_frames": int(np.sum(labels == 0)),
         "positive_frames": int(np.sum(labels == 1)),
@@ -120,7 +138,7 @@ def prepare_feedback(root, output):
     """Write a NEW training artifact, never inside any published dataset tree."""
     root, output = Path(root).resolve(strict=True), Path(output).absolute()
     # V1 is normally dagger/local01/version; reject siblings under dagger too.
-    published = root.parent.parent
+    published = published_tree(root)
     if output.exists() or output.resolve().is_relative_to(published):
         raise ValueError("Training output must be new and outside the published dataset tree")
     table, report = read_feedback(root)
@@ -267,7 +285,7 @@ def prepare_targets(v1, feedback_root, output, *, config, terminal_mode, gap_mod
     Existing RECAP value_mask controls eligibility independently of local labels.
     """
     v1, feedback_root, output = Path(v1).resolve(strict=True), Path(feedback_root), Path(output).absolute()
-    if output.exists() or output.resolve().is_relative_to(v1.parent.parent):
+    if output.exists() or output.resolve().is_relative_to(published_tree(v1)):
         raise ValueError("Targets must be new and outside the published dataset tree")
     if terminal_mode not in ("published", "reviewed-success-last-retained") or gap_mode not in ("cut", "compressed"):
         raise ValueError("Explicit terminal_mode and gap_mode required")
@@ -344,7 +362,7 @@ def prepare_targets(v1, feedback_root, output, *, config, terminal_mode, gap_mod
     report = {
         "schema": "recap-scalar-targets-v1",
         "source_manifest_sha256": fingerprint,
-        "published_root": str(v1.parent.parent),
+        "published_root": str(published_tree(v1)),
         "feedback_sha256": metadata["feedback_sha256"],
         "reward_config": asdict(config),
         "terminal_mode": terminal_mode,
@@ -413,6 +431,7 @@ def export_advantage(target_root, prediction_path, output):
         "source_manifest_sha256": metadata["source_manifest_sha256"],
         "targets_sha256": metadata["targets_sha256"],
         "checkpoint_sha256": prediction_meta["checkpoint_sha256"],
+        "diagnostic_only": prediction_meta.get("diagnostic_only", False),
         "threshold": 0,
         "advantage_sha256": digest(output / "advantage.parquet"),
     }

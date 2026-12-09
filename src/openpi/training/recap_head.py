@@ -66,6 +66,43 @@ def load_features(path):
     if path.is_dir():
         metadata = json.loads((path / "metadata.json").read_text())
         proof = json.loads((path / "_SUCCESS").read_text())
+        if metadata.get("schema") == "recap-observation-features-view-v1":
+            from openpi.training.recap import verify_v1
+
+            if proof.get("metadata_sha256") != digest(path / "metadata.json") or metadata["binding_sha256"] != digest(
+                path / "binding.json"
+            ):
+                raise ValueError("Cache binding proof changed")
+            binding = json.loads((path / "binding.json").read_text())
+            original = Path(binding["original_cache"]).resolve()
+            if original == path.resolve() or binding.get("schema") != "recap-cache-binding-v1":
+                raise ValueError("Invalid cache binding")
+            if (
+                digest(original / "metadata.json") != binding["original_metadata_sha256"]
+                or json.loads((original / "metadata.json").read_text()).get("schema") != "recap-observation-features-v2"
+            ):
+                raise ValueError("Original cache identity changed or nested view")
+            x, uids, frames, base = load_features(original)
+            if (
+                base.get("cache_binding_sha256")
+                or base["source_manifest_sha256"] != binding["original_source_manifest_sha256"]
+                or base["feature_sha256"] != binding["feature_sha256"]
+                or len(x) != binding["rows"]
+                or binding.get("observation_inputs_identical") is not True
+                or verify_v1(binding["published_root"]) != binding["source_manifest_sha256"]
+            ):
+                raise ValueError("Bound release/cache identity changed")
+            return (
+                x,
+                uids,
+                frames,
+                {
+                    **base,
+                    "source_manifest_sha256": binding["source_manifest_sha256"],
+                    "original_source_manifest_sha256": base["source_manifest_sha256"],
+                    "cache_binding_sha256": metadata["binding_sha256"],
+                },
+            )
         if (
             metadata.get("schema") != "recap-observation-features-v2"
             or proof.get("metadata_sha256") != digest(path / "metadata.json")
@@ -320,6 +357,7 @@ def score_head(feature_path, checkpoint_root, output):
     report = {
         "samples": len(score),
         "checkpoint_sha256": digest(checkpoint_root / "checkpoint.msgpack"),
+        "diagnostic_only": config.get("diagnostic_only", False),
         "objective": config["objective"],
         "targets_sha256": config["targets_sha256"],
         "prediction_sha256": digest(output),
