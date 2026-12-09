@@ -3,7 +3,9 @@
 import argparse
 from dataclasses import replace
 import json
+import os
 from pathlib import Path
+import tempfile
 
 from openpi.training import config as cfg
 from openpi.training.dagger_bc import VERSION
@@ -14,6 +16,20 @@ from openpi.training.dagger_bc import expand_bc_roots
 from openpi.training.dagger_bc import inventory
 from scripts.training_ui_config import identifier
 from training_configs import common
+
+
+def publish_new_text(path, text):
+    """Publish a complete immutable file, including when a UI preparation is interrupted."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "w") as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(temporary, path)  # Exclusive publication; never overwrite an existing experiment.
+    finally:
+        Path(temporary).unlink(missing_ok=True)
 
 
 def prepare(
@@ -98,18 +114,15 @@ def prepare(
             for spec, role in zip(specs, view.source_roles, strict=True)
         ],
     }
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with output.open("x") as stream:
-        json.dump(record, stream, indent=2)
-    personal.parent.mkdir(parents=True, exist_ok=True)
-    with personal.open("x") as stream:
-        stream.write(
-            "from training_configs.experiments.tomato_sharpa.subtasks.sharpa_dagger_bc import build_config as build_bc\n\ndef build_config():\n    return build_bc("
-            + repr(str(output))
-            + ", expected_sha256="
-            + repr(digest(output))
-            + ")\n"
-        )
+    publish_new_text(output, json.dumps(record, indent=2))
+    publish_new_text(
+        personal,
+        "from training_configs.experiments.tomato_sharpa.subtasks.sharpa_dagger_bc import build_config as build_bc\n\ndef build_config():\n    return build_bc("
+        + repr(str(output))
+        + ", expected_sha256="
+        + repr(digest(output))
+        + ")\n",
+    )
     return {"manifest": str(output), "personal_config": str(personal), "training_started": False}
 
 

@@ -222,7 +222,7 @@ def validate_devices(selected, config, *, allow_busy=False):
     if busy and not allow_busy:
         raise ValueError(f"GPU {', '.join(busy)} 正在使用；请换卡，或明确勾选允许使用忙碌 GPU")
     for job in jobs():
-        if job["status"] not in TERMINAL and set(selected).intersection(job["gpus"]):
+        if job["status"] not in TERMINAL and set(selected).intersection(job.get("gpus", [])):
             raise ValueError(f"所选 GPU 已被本仓库 UI 任务 {job['exp_name']} 预留")
 
 
@@ -373,11 +373,46 @@ def start_job(request):
             raise
 
 
+def start_bc_job(request, *, prepare_only=False):
+    from scripts.training_ui_bc import validate_request
+
+    config = validate_request(request)
+    with submit_lock():
+        if not prepare_only:
+            validate_devices(request.get("gpus"), config, allow_busy=request.get("allow_busy", False))
+            if config.checkpoint_dir.exists():
+                raise ValueError("实验 checkpoint 已存在；请换实验名，或从任务记录续训")
+        if any(job["status"] not in TERMINAL and job["checkpoint_dir"] == str(config.checkpoint_dir) for job in jobs()):
+            raise ValueError("同一实验已有任务正在运行，请更换实验名称")
+        state = {
+            "id": uuid.uuid4().hex,
+            "host": socket.gethostname(),
+            "status": "queued",
+            "stage": "等待冻结示范与 DAgger 数据",
+            "created_at": now(),
+            "updated_at": now(),
+            "bc_request": request,
+            "prepare_only": prepare_only,
+            "owner": request["owner"],
+            "exp_name": config.exp_name,
+            "config_path": "数据准备后自动生成",
+            "checkpoint_dir": str(config.checkpoint_dir),
+            "gpus": [] if prepare_only else request["gpus"],
+            "wandb_mode": request["wandb_mode"],
+            "auto_norm": True,
+            "stats_batch_size": request.get("stats_batch_size", 512),
+            "resume": False,
+        }
+        return launch_worker(state)
+
+
 def resume_job(request):
     with submit_lock():
         original = read_job(request["id"])
         if original.get("read_only"):
             raise ValueError("CLI接入任务仅供查看，请使用原CLI入口续训")
+        if original.get("bc_request") and (original.get("prepare_only") or "module" not in original):
+            raise ValueError("请在示范＋DAgger入口重新准备，自动检查当前样本变化")
         if original.get("host") != socket.gethostname():
             raise ValueError("请在原训练服务器的 UI 中恢复任务")
         if original["status"] not in TERMINAL or original["status"] == "completed":
@@ -520,6 +555,32 @@ def worker(job_id):
     signal.signal(signal.SIGTERM, stop_signal)
     signal.signal(signal.SIGINT, stop_signal)
     try:
+        if state.get("bc_request") and not state["resume"]:
+            cpu_env = {**os.environ, "JAX_PLATFORMS": "cpu", "CUDA_VISIBLE_DEVICES": "", "PYTHONUNBUFFERED": "1"}
+            run_stage(
+                directory,
+                state,
+                "冻结数据、生成配置与归一化统计",
+                [
+                    "bash",
+                    str(common.repository_root() / "scripts/python.sh"),
+                    "-u",
+                    "-m",
+                    "scripts.training_ui_bc",
+                    "--job-directory",
+                    str(directory),
+                ],
+                cpu_env,
+            )
+            state.update(json.loads((directory / "bc_result.json").read_text()))
+            atomic_json(
+                directory / "run.json",
+                {"module": state["module"], "config_sha256": state["config_sha256"], "values": state["values"]},
+            )
+            atomic_json(directory / "state.json", state)
+            if state.get("prepare_only"):
+                state.update(status="completed", stage="数据与统计准备完成，未启动训练")
+                return
         path = Path(state["config_path"])
         if hashlib.sha256(path.read_bytes()).hexdigest() != state["config_sha256"]:
             raise ValueError("保存后配置被修改，请新建实验")
@@ -721,7 +782,9 @@ def handler_class(token):
                     raise ValueError("请求大小无效")
                 request = json.loads(self.rfile.read(length))
                 path = urlsplit(self.path).path
-                if path == "/api/dataset-release":
+                if path in ("/api/bc/prepare", "/api/bc/start"):
+                    result = start_bc_job(request, prepare_only=path.endswith("/prepare"))
+                elif path == "/api/dataset-release":
                     result = config_ui.defaults(request["id"], dataset_manifest=request["path"])
                 elif path == "/api/preview":
                     result = preview(request)

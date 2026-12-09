@@ -297,6 +297,16 @@ def apply_training_inputs(config, before, after):
 
 def locked_fields(config, trial, *, inputs_changed=False):
     metadata = config.policy_metadata
+    if getattr(config.data.base_config, "dagger_bc", False):
+        return [
+            "dataset_root",
+            "repo_id",
+            "dataset_version",
+            "sources",
+            "action_horizon",
+            "action_semantics",
+            "rtc_max_delay",
+        ]
     if metadata.get("task_profile") and (
         metadata.get("dataset_manifest") or metadata.get("task_profile") != "single_pick"
     ):
@@ -519,7 +529,7 @@ def apply_overrides(config, values: dict):
                 raise ValueError(f"当前实验固定已验收的数据、统计和监督，不能修改 {key}；请新建实验版本")
         roots = values.get("dataset_roots", [values["dataset_root"]])
         if [str(Path(root).expanduser().resolve()) for root in roots] != [
-            str(Path(original["dataset_root"]).resolve())
+            str(Path(root).expanduser().resolve()) for root in original.get("dataset_roots", [original["dataset_root"]])
         ]:
             raise ValueError("当前实验固定已验收的数据，不能更换或增加数据目录")
     source_semantics = "delta" if getattr(config.data, "extra_delta_transform", False) else "absolute"

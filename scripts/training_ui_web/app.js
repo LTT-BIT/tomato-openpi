@@ -6,6 +6,8 @@ let sourceHash = null;
 let baseline = null, initial = null, protocol = null, currentJob = null, gpuData = [], browseTarget = null, browseState = null, loadingVersion = 0;
 let paperTrial = 'none', paperAutoDelta = false;
 let tomatoBaseline = null, featureSuffix = '';
+let bcMode = false;
+const bcBaseline = 'training_configs.experiments.tomato_sharpa.baseline.tomato_fr3_sharpa_fullft_v1';
 const fields = new Map();
 const groupedSamplingModes = new Set(['weighted_replacement', 'stratified_batch_shuffle', 'stratified_batch_replacement']);
 function isGroupedSamplingMode(mode) { return groupedSamplingModes.has(mode); }
@@ -29,6 +31,7 @@ async function perform(callback, button) { if(button)button.disabled=true; try{a
 function selectedGPUs(){return [...document.querySelectorAll('#gpus input:checked')].map(input=>input.value);}
 function updatePath(){
   if(!baseline||!fields.has('owner')||!initial)return;
+  if(bcMode){$('save-location').textContent='自动冻结所选示范与 DAgger；数据变化时生成新配置与统计，原实验保留。';return;}
   renderGroupProbabilities();
   try{
     const values=request().values, runFields=new Set(['exp_name','dataset_root','assets_dir','asset_id','project_name','dataset_roots']);
@@ -221,6 +224,7 @@ function updateFeatureSelection(){
   name.dispatchEvent(new Event('input'));
 }
 async function chooseBaseline(module){
+  bcMode=false;syncBcMode();
   const version=++loadingVersion;$('start').disabled=true;
   try{const result=await api('/api/baseline?id='+encodeURIComponent(module));if(version!==loadingVersion)return;baseline=module;fillForm(result);for(const el of document.querySelectorAll('#baseline-list button, #personal-list button'))el.classList.toggle('selected',el.dataset.id===module);}
   finally{if(version===loadingVersion)$('start').disabled=Boolean(protocol?.bundle_missing);}
@@ -313,6 +317,42 @@ function request(){
   if(isGroupedSamplingMode(values.sampling_mode))for(const row of $('groups').children){const item={name:row.querySelector('[data-key=name]').value.trim(),weight:Number(row.querySelector('[data-key=weight]').value),episodes:parseIds(row.querySelector('[data-key=episodes]').value)};const lwInput=row.querySelector('[data-key=loss_weight]');if(lwInput&&lwInput.value.trim()!==''){const lw=Number(lwInput.value);if(lw!==1)item.loss_weight=lw;}values.sampling_groups.push(item);}
   return {baseline,source_sha256:sourceHash,owner,values,gpus:selectedGPUs(),wandb_mode:$('wandb-mode').value,auto_norm:$('auto-norm').checked,allow_busy:$('allow-busy').checked,stats_batch_size:statsBatch};
 }
+function syncBcMode(){
+  for(const id of ['bc-data','bc-prepare'])$(id)?.classList.toggle('hidden',!bcMode);
+  for(const id of ['ordinary-data','sampling-options'])$(id)?.classList.toggle('hidden',bcMode);
+  $('check').textContent=bcMode?'准备并检查数据与统计':'检查数据与统计';
+  $('preview').textContent=bcMode?'查看准备参数':'查看最终配置';
+  $('bc-training').classList.toggle('selected',bcMode);
+  $('auto-norm').disabled=bcMode;if(bcMode)$('auto-norm').checked=true;
+  if(!fields.has('rtc_max_delay'))return;
+  if(bcMode){
+    $('training-input-options').classList.add('hidden');$('paper-fields').classList.add('hidden');
+    $('protocol').replaceChildren(node('p',`${$('bc-views').value} 路 RGB · 58 维动作 · 30 Hz · 双臂 Delta、双手 Absolute`),node('p','普通 π0.5 全参 · RTC=0 · 每批固定配比；英文指令来自示范标注和 BC 成品。'),node('p','联合统计按当前样本自动准备；数据变化后保留旧实验并创建新版本。'));
+    for(const [key,value] of [['rtc_max_delay',0],['action_semantics','delta']]){fields.get(key).input.value=value;fields.get(key).input.disabled=true;}
+  }
+}
+async function chooseBcMode(){
+  const version=loadingVersion+1;await chooseBaseline(bcBaseline);if(version!==loadingVersion||baseline!==bcBaseline)return;bcMode=true;paperTrial='none';
+  fields.get('batch_size').input.value=256;fields.get('num_train_steps').input.value=20000;
+  fields.get('fsdp_devices').input.value=8;fields.get('save_interval').input.value=5000;fields.get('keep_period').input.value=5000;
+  fields.get('exp_name').input.value=fields.get('owner').input.value+'_demo_dagger_'+Date.now();
+  syncBcMode();updatePath();notice('已选择示范＋DAgger混训。选择两类数据目录后可直接准备或启动。');
+}
+function bcRequest(){
+  const result=request();
+  for(const key of ['dataset_root','dataset_roots','repo_id','dataset_version','sources','assets_dir','asset_id','sampling_mode','sampling_groups'])delete result.values[key];
+  delete result.baseline;delete result.source_sha256;
+  const count=$('bc-demo-count').value.trim();
+  result.values.rtc_max_delay=0;result.values.paper_trial='none';
+  result.bc={demo:datasetPaths($('bc-demo-roots').value),bc:datasetPaths($('bc-bc-roots').value),video_views:Number($('bc-views').value),expected_demo_episodes:count===''?null:Number(count),demo_weight:Number($('bc-demo-weight').value),bc_weight:Number($('bc-bc-weight').value)};
+  return result;
+}
+async function submitBc(prepareOnly){
+  const job=await api(prepareOnly?'/api/bc/prepare':'/api/bc/start',bcRequest());
+  notice(prepareOnly?'正在后台生成配置与统计；完成后不会启动训练。':'正在检查当前样本，自动准备配置与统计；通过后进入训练。');
+  await refreshJobs();await showJob(job.id);$('output-section').scrollIntoView({behavior:'smooth'});
+}
+function jobStatus(job){return job.prepare_only&&job.status==='completed'?'准备完成':statusNames[job.status]||job.status;}
 async function refreshGPUs(){const old=new Set(selectedGPUs());const result=await api('/api/gpus');gpuData=result.gpus;$('gpus').replaceChildren();if(result.error){$('gpus').textContent=result.error;return;}
   for(const gpu of gpuData){const card=node('div',undefined,'gpu'),label=node('label',undefined,'check'),input=node('input');input.type='checkbox';input.value=gpu.uuid;input.checked=old.has(gpu.uuid);label.append(input,node('span',`GPU ${gpu.index} · ${gpu.name}`));card.append(label);const meter=node('div',undefined,'meter'),progress=node('progress');progress.max=gpu.total_mb||1;progress.value=gpu.used_mb||0;meter.append(progress);card.append(meter,node('small',`显存 ${gpu.used_mb??'?'} / ${gpu.total_mb??'?'} MiB · 利用率 ${gpu.utilization??'?'}%`));$('gpus').append(card);}
 }
@@ -329,19 +369,25 @@ async function refreshJobs(){
   const records=await api('/api/jobs');$('jobs').replaceChildren();if(!records.length)$('jobs').textContent='还没有任务。';
   for(const job of records){
     const row=node('div',undefined,'job-row'),button=node('button',job.exp_name,'job');
-    button.append(node('small',`${statusNames[job.status]||job.status} · ${job.stage||''} · ${job.created_at}`));
+    button.append(node('small',`${jobStatus(job)} · ${job.stage||''} · ${job.created_at}`));
     button.addEventListener('click',()=>perform(async()=>{await showJob(job.id);$('output-section').scrollIntoView({behavior:'smooth',block:'start'});}));row.append(button);
     if(!job.read_only&&!terminal.has(job.status)){const stop=node('button','停止任务','danger');stop.addEventListener('click',()=>perform(()=>stopTask(job.id),stop));row.append(stop);}
     $('jobs').append(row);
   }
 }
-async function showJob(id){currentJob=id;const job=await api('/api/job?id='+id);if(currentJob!==id)return;$('stop-active').disabled=job.read_only||terminal.has(job.status);$('active-task').textContent=job.exp_name+' · '+(statusNames[job.status]||job.status);$('output-title').textContent=job.exp_name;$('output').textContent=job.log||'后台任务准备中…';$('job-status').textContent=(statusNames[job.status]||job.status)+' · '+job.stage;$('job-status').classList.remove('hidden');$('stop').classList.toggle('hidden',job.read_only||terminal.has(job.status));$('resume').classList.toggle('hidden',job.read_only||!terminal.has(job.status)||job.status==='completed');$('job-info').textContent=`配置：${job.config_path}\n权重：${job.checkpoint_dir}`+(job.error?'\n错误：'+job.error:'');}
+async function showJob(id){currentJob=id;const job=await api('/api/job?id='+id);if(currentJob!==id)return;$('stop-active').disabled=job.read_only||terminal.has(job.status);$('active-task').textContent=job.exp_name+' · '+jobStatus(job);$('output-title').textContent=job.exp_name;$('output').textContent=job.log||'后台任务准备中…';$('job-status').textContent=jobStatus(job)+' · '+job.stage;$('job-status').classList.remove('hidden');$('stop').classList.toggle('hidden',job.read_only||terminal.has(job.status));$('resume').classList.toggle('hidden',job.read_only||(job.bc_request&&(job.prepare_only||!job.module))||!terminal.has(job.status)||job.status==='completed');$('load-bc-config').classList.toggle('hidden',!(job.prepare_only&&job.status==='completed'&&job.module));$('job-info').textContent=`配置：${job.config_path}\n权重：${job.checkpoint_dir}`+(job.error?'\n错误：'+job.error:'');}
 async function showPreview(check){
+  if(bcMode){
+    if(check)return submitBc(true);
+    currentJob=null;$('output-title').textContent='示范＋DAgger准备参数';$('output').textContent=JSON.stringify(bcRequest(),null,2);$('job-info').textContent='冻结数据后自动生成最终配置和联合统计，可选择只准备或直接启动训练。';
+    for(const id of ['job-status','stop','resume','load-bc-config'])$(id).classList.add('hidden');
+    $('stop-active').disabled=true;$('output-section').scrollIntoView({behavior:'smooth'});return;
+  }
   currentJob=null;$('stop-active').disabled=true;$('active-task').textContent='在任务记录中选择要停止的任务。';
   $('output-title').textContent=check?'数据与统计检查':'最终训练配置';
   $('output').textContent=check?'正在校验数据目录、元信息和归一化统计…':'正在生成最终配置…';
   $('job-info').textContent='请等待检查结果。';
-  for(const id of ['job-status','stop','resume'])$(id).classList.add('hidden');
+  for(const id of ['job-status','stop','resume','load-bc-config'])$(id).classList.add('hidden');
   $('output-section').scrollIntoView({behavior:'smooth',block:'start'});
   try{
     const result=await api(check?'/api/check':'/api/preview',request());
@@ -357,12 +403,18 @@ async function showPreview(check){
 async function openBrowser(input){browseTarget=input;try{await browse(input.value.includes('://')?'':input.value.split('\n').filter(Boolean).at(-1));}catch{await browse('');}$('browser').showModal();}
 async function browse(path){browseState=await api('/api/browse?path='+encodeURIComponent(path));$('browse-path').value=browseState.path;$('browse-list').replaceChildren();for(const entry of browseState.entries){const button=node('button','▸ '+entry.name);button.addEventListener('click',()=>perform(()=>browse(entry.path)));$('browse-list').append(button);}if(browseState.truncated)$('browse-list').append(node('p','仅显示前 500 个目录，请直接输入路径'));}
 $('preview').addEventListener('click',()=>perform(()=>showPreview(false),$('preview')));
+$('bc-views').addEventListener('change',syncBcMode);
+$('bc-training').addEventListener('click',()=>perform(chooseBcMode,$('bc-training')));
+$('bc-prepare').addEventListener('click',()=>perform(()=>submitBc(true),$('bc-prepare')));
+for(const role of ['demo','bc'])$('bc-browse-'+role).addEventListener('click',()=>perform(()=>openBrowser($('bc-'+role+'-roots'))));
+$('load-bc-config').addEventListener('click',()=>perform(async()=>{const job=await api('/api/job?id='+currentJob);await refreshCatalog();await chooseBaseline(job.module);notice('已载入准备完成的个人配置。若样本有变化，请使用示范＋DAgger入口自动生成新版本。');},$('load-bc-config')));
+
 for(const id of ['paper-timestamp','paper-correlated'])$(id).addEventListener('change',changePaperFeatures);
 for(const id of ['prompt-mode','video-views'])$(id).addEventListener('change',updateFeatureSelection);
 $('tomato-training').addEventListener('click',()=>perform(()=>chooseBaseline(tomatoBaseline)));
 $('check').addEventListener('click',()=>perform(()=>showPreview(true),$('check')));
-$('start').addEventListener('click',()=>perform(async()=>{const job=await api('/api/start',request());notice((job.creates_config?'已保存新配置':'已复用原配置')+'，本次实验已记录；数据检查通过后进入训练。');await refreshCatalog();await refreshJobs();await showJob(job.id);$('output-section').scrollIntoView({behavior:'smooth'});},$('start')));
-$('reset').addEventListener('click',()=>perform(()=>chooseBaseline(baseline),$('reset')));
+$('start').addEventListener('click',()=>perform(async()=>{if(bcMode)return submitBc(false);const job=await api('/api/start',request());notice((job.creates_config?'已保存新配置':'已复用原配置')+'，本次实验已记录；数据检查通过后进入训练。');await refreshCatalog();await refreshJobs();await showJob(job.id);$('output-section').scrollIntoView({behavior:'smooth'});},$('start')));
+$('reset').addEventListener('click',()=>perform(()=>bcMode?chooseBcMode():chooseBaseline(baseline),$('reset')));
 $('new-stats').addEventListener('click',independentStats);
 $('sampling-mode').addEventListener('change',()=>{const enabled=isGroupedSamplingMode($('sampling-mode').value);$('groups-panel').classList.toggle('hidden',!enabled);if(enabled&&!$('groups').children.length&&!protocol?.bundle_grouping){addGroup({name:'A',weight:7,episodes:[]});addGroup({name:'B',weight:3,episodes:[]});}updatePath();});
 $('discover-datasets').addEventListener('click',()=>perform(discoverDatasets,$('discover-datasets')));
@@ -377,7 +429,7 @@ $('resume').addEventListener('click',()=>perform(async()=>{const selected=select
 $('browse-close').addEventListener('click',()=>$('browser').close());
 $('browse-go').addEventListener('click',()=>perform(()=>browse($('browse-path').value)));
 $('browse-parent').addEventListener('click',()=>perform(()=>browse(browseState.parent)));
-$('browse-select').addEventListener('click',()=>{browseTarget.value=browseTarget.id==='field-dataset_root'?appendDatasetPath(browseTarget.value,browseState.path):browseState.path;browseTarget.dispatchEvent(new Event('input'));browseTarget.dispatchEvent(new Event('change'));$('browser').close();});
+$('browse-select').addEventListener('click',()=>{browseTarget.value=browseTarget.id.startsWith('bc-')?[...new Set([...datasetPaths(browseTarget.value),browseState.path])].join('\n'):browseTarget.id==='field-dataset_root'?appendDatasetPath(browseTarget.value,browseState.path):browseState.path;browseTarget.dispatchEvent(new Event('input'));browseTarget.dispatchEvent(new Event('change'));$('browser').close();});
 async function refreshCatalog(){
   const info=await api('/api/baselines');
   tomatoBaseline=info.tomato_baseline;
