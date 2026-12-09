@@ -34,7 +34,24 @@
 
 `scripts.recap extract-features` 已接通实际 Orbax 权重、V1 图像/状态引用、相机映射、归一化、严格分词及冻结视觉语言编码。模型结构必须与完整权重一致，LoRA 权重不能被丢弃或随机补齐。缓存绑定 UID/帧号、V1 manifest、全部骨干权重、tokenizer、预处理及统计 SHA；策略条件不进入 Value 特征。
 
-默认提取全部 V1 帧；显式 `--selection` 只提取 UID/帧号清单，并标记为 `diagnostic-subset`。v2 缓存使用 `features.npy` 内存映射文件，逐批落盘、记录 chunk 哈希与进度，`--resume` 验证既有块后继续；同目录排他锁禁止并发写入。只有最终 `_SUCCESS` 校验通过的缓存可进入 Head 训练。源文件只读；`--source-map` 可把原路径映射到内容哈希一致的本机只读副本，不改写 V1 中的原始引用。
+默认提取全部 V1 帧；显式 `--selection` 只提取 UID/帧号清单，并标记为 `diagnostic-subset`。v2 缓存使用 `features.npy` 内存映射文件，按批写入、默认每32批同步文件与进度，记录逐批 chunk 哈希；`--resume` 验证已同步的块后继续。视频按同 UID 批量解码，保持原逐帧 nearest-PTS 规则及像素。同目录排他锁禁止并发写入。只有最终 `_SUCCESS` 校验通过的缓存可进入 Head 训练。源文件只读；`--source-map` 可把原路径映射到内容哈希一致的本机只读副本，不改写 V1 中的原始引用。
+
+### 多卡全量缓存与合并验收
+
+`scripts.recap_full_cache prepare` 按完整 UID 平衡各卡帧数；每个 UID 只属于一个分片，所有帧均参与，包含没有局部反馈的帧。分片仍使用明确的子集标记。`merge` 校验每个分片的完成证明、模型/统计/预处理身份、UID/帧覆盖和源文件完整性，再按 V1 原帧序写入 `scope=full-v1` 的全量缓存。合并结果复用现有 Head 缓存读取接口。
+
+```bash
+bash scripts/python.sh -m scripts.recap_full_cache prepare \
+  --v1 "$V1" --work /path/to/new/cache-job --shards 8
+# 各 GPU 分别读取 cache-job/shard-XX-selection.json，运行 extract-features。
+# 所有分片均完成后：
+bash scripts/python.sh -m scripts.recap_full_cache merge \
+  --v1 "$V1" --work /path/to/cache-job --output /path/to/full-features --params "$VLA_PARAMS"
+bash scripts/python.sh -m scripts.recap_full_cache verify \
+  --v1 "$V1" --output /path/to/full-features
+```
+
+默认强制核对626,481帧。`integrity-report.json` 记录完整覆盖、有限值、文件 SHA 和只读来源检查。若原索引目录由外部操作移走，可以在独立输入树使用所有文件哈希与冻结 V1 完全一致的已有索引副本，保持其原始 full 来源引用；不向原目录写回、重标注或重新封包。
 
 训练器读取 v2 缓存时保留内存映射，核对缓存与反馈身份，保存 Head、优化器、采样 RNG/step、实际英文 prompt、实验名、归一化指纹及本地/W&B offline 日志。
 
@@ -136,6 +153,17 @@ bash scripts/python.sh -m scripts.recap_simulation --v1 "$V1" \
 
 仿真显式限制为 2～64 个真实帧：验证实际 VLA 编码与缓存直接重算一致、单标量 Head 的8步独立诊断更新及保存恢复、同噪声下正/负条件实际进入 VLA 并输出有限50×58动作、真实既有动作掩码下的非零前向损失。正式策略权重的优化器更新次数为0；原数据与预训练权重均复核不变。该流程不启动完整 Value/策略训练，不连接机器人。
 
-本轮本机 RTX 5090 验证使用16帧 V1 真实样本及本机已有 canonical58 LoRA checkpoint（tier_a_b1_20hz/20000），其自有统计与结构均绑定指纹。这个历史权重只用于工程链路验证；不是本轮已训练出的 RECAP 模型。生成的是明确标记的16帧验证缓存，626,481帧全量提取尚未执行。完整缓存功能、原生策略数据/优化器路径和条件推理已有针对性验收；训练效果、GPU正式训练容量、物理闭环及任务成功率尚未验证。
+先前本机 RTX 5090 离线仿真使用16帧 V1 真实样本及本机已有 canonical58 LoRA checkpoint（tier_a_b1_20hz/20000），其自有统计与结构均绑定指纹。这个历史权重也用于下述全量特征提取，并非已经训练出的 RECAP 模型。完整缓存功能、原生策略数据/优化器路径和条件推理已有针对性验收；训练效果、GPU正式训练容量、物理闭环及任务成功率尚未验证。
 
 仿真的 `report.json`、诊断 Head 和动作数组保存在独立 `.cache/recap/` 下，不进入 Git。Head 的正式训练入口保存优化器和采样状态，仍拒绝覆盖已有实验；Head CLI 续训尚未开放。
+
+
+## V1 全量特征缓存验收
+
+2026-12-09 在29服务器独立冻结执行快照中完成8卡提取及合并。缓存目录为 `/mnt/data/users/mengxiang/workspace/recap-feature-cache-v1-20261209/features-full-v1`，覆盖140条录制全部626,481帧，`float32[626481, 2106]`（2048维冻结视觉语言特征＋58维归一化实测状态）。`scope=full-v1`，UID/帧顺序与冻结V1完全一致，缺失0、重复0、全部有限。`features.npy` SHA256 为 `1796caf5ba01ed1da603b1fc85c7a9b2e713a8100c5e583914e5bfab6d827f67`。
+
+每个分片首尾批次共369帧重新读取真实图像/状态并编码，16批结果与合并缓存逐值完全一致，最大绝对误差0。模型完整权重指纹为 `e6b88370fb07f767d5141428d40d2440120c66862631c5f07644971644e50a43`，归一化指纹为 `fa0683198f0b9aae888454fbddf80fdf0f1b3b2f44ed36f516e139323dd8304d`；权重保持不变。
+
+原发布索引路径在任务期间被外部移走，实际提取使用独立只读输入树 `/mnt/data/users/mengxiang/workspace/recap-frozen-inputs-20261209/local01/v1-20261208`。其17个索引文件与原冻结副本逐字节一致，manifest仍为 `ea27442d5fd0bc17ec25e96cc452a2c940f369d118abb8abee2b2d68dae65359`，原full引用未改写。前后核验1,241个原full源文件内容不变；全部1,258个提取输入的内容及修改属性核验通过（读取时间不参与比较）。未向原数据目录写回或恢复文件。
+
+机器可读验收记录包括缓存内 `integrity-report.json`，同级工作根目录的 `source-integrity-after.json`、`direct-sample-verification.json` 和 `completion-report.json`；本机核对副本位于 `.cache/recap/full-v1-20261209/`，不提交数据、权重或缓存。全部帧均缓存，包括Unknown；特征不读取反馈0/1，因此后续训练侧“接管前2秒标为0”的派生标签可复用这份缓存，Unknown仍不作负样本。保持一个整体标量Value Head。本次仅完成特征提取与验收，未启动正式训练。

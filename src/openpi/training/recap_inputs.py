@@ -148,42 +148,55 @@ class V1Reader:
         return self._tables[uid]
 
     def observation(self, index, image_keys):
-        uid, frame = self.keys[index]
-        root, info, table = self.episode(uid)
-        if table["source_timestamp_ns"][frame] != self.index["source_timestamp"][index].as_py():
-            raise ValueError("V1 observation/source clock mismatch")
-        source = self.sources[uid]
-        images = {}
-        masks = {}
-        for key in image_keys:
-            available = [name for name in CAMERAS[key] if name in info["features"]]
-            if len(available) != 1:
-                raise ValueError(f"Missing/ambiguous camera for {key}")
-            name = info["video_path"].format(
-                episode_chunk=source["episode_index"] // info.get("chunks_size", 1000),
-                episode_index=source["episode_index"],
-                video_key=available[0],
-            )
-            path = self.verified_path(root, name)
-            pixels = self._video.read(path, [table["timestamp"][frame]], tolerance=0.5 / info["fps"] + 1e-6)
-            if pixels is None:
-                raise ValueError("Exact source video frame could not be decoded")
-            images[key] = _parse_image(pixels[0].numpy())
-            available_roi = next(
-                (
-                    table[k][frame]
-                    for k in ("observation.interaction_available", "observation.interaction_valid")
-                    if k in table
-                ),
-                True,
-            )
-            masks[key] = bool(available_roi) if key == "interaction_0_rgb" else True
-        return {
-            "state": np.array(table["observation.state"][frame], np.float32),
-            "image": images,
-            "image_mask": masks,
-            "prompt": self.index["task_prompt"][index].as_py(),
-        }
+        return self.observations([index], image_keys)[0]
+
+    def observations(self, indices, image_keys):
+        """Decode each source stream once per batch using the same nearest-PTS rule."""
+        grouped = {}
+        for output_index, index in enumerate(indices):
+            uid, frame = self.keys[index]
+            grouped.setdefault(uid, []).append((output_index, index, frame))
+        result = [None] * len(indices)
+        for uid, rows in grouped.items():
+            root, info, table = self.episode(uid)
+            source = self.sources[uid]
+            for output_index, index, frame in rows:
+                if table["source_timestamp_ns"][frame] != self.index["source_timestamp"][index].as_py():
+                    raise ValueError("V1 observation/source clock mismatch")
+                result[output_index] = {
+                    "state": np.array(table["observation.state"][frame], np.float32),
+                    "image": {},
+                    "image_mask": {},
+                    "prompt": self.index["task_prompt"][index].as_py(),
+                }
+            timestamps = [table["timestamp"][frame] for _, _, frame in rows]
+            for key in image_keys:
+                available = [name for name in CAMERAS[key] if name in info["features"]]
+                if len(available) != 1:
+                    raise ValueError(f"Missing/ambiguous camera for {key}")
+                name = info["video_path"].format(
+                    episode_chunk=source["episode_index"] // info.get("chunks_size", 1000),
+                    episode_index=source["episode_index"],
+                    video_key=available[0],
+                )
+                path = self.verified_path(root, name)
+                pixels = self._video.read(path, timestamps, tolerance=0.5 / info["fps"] + 1e-6)
+                if pixels is None:
+                    raise ValueError("Exact source video frames could not be decoded")
+                for local_index, (output_index, _, frame) in enumerate(rows):
+                    result[output_index]["image"][key] = _parse_image(pixels[local_index].numpy())
+                    available_roi = next(
+                        (
+                            table[k][frame]
+                            for k in ("observation.interaction_available", "observation.interaction_valid")
+                            if k in table
+                        ),
+                        True,
+                    )
+                    result[output_index]["image_mask"][key] = (
+                        bool(available_roi) if key == "interaction_0_rgb" else True
+                    )
+        return result
 
     def action_eligible(self, index):
         uid, frame = self.keys[index]

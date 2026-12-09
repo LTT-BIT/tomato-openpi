@@ -54,7 +54,17 @@ def load_backbone(params, model_spec):
 
 
 def extract_features(
-    v1, params, model_spec, norm_file, output, *, source_map=None, selection=None, batch_size=4, resume=False
+    v1,
+    params,
+    model_spec,
+    norm_file,
+    output,
+    *,
+    source_map=None,
+    selection=None,
+    batch_size=4,
+    resume=False,
+    checkpoint_batches=32,
 ):
     """Unconditioned VLM prefix only; no action, feedback or future-frame input.
 
@@ -63,6 +73,8 @@ def extract_features(
     """
     if type(batch_size) is not int or batch_size <= 0:
         raise ValueError("Positive extraction batch size required")
+    if type(checkpoint_batches) is not int or checkpoint_batches <= 0:
+        raise ValueError("Positive checkpoint batch interval required")
     output = Path(output).absolute()
     reader = V1Reader(v1, source_map=source_map)
     lock = None
@@ -156,7 +168,7 @@ def extract_features(
         encoder = nnx.jit(encode_observation)
         for start in range(done, len(positions), batch_size):
             indices = positions[start : start + batch_size]
-            raw = [reader.observation(i, config.image_keys) for i in indices]
+            raw = reader.observations(indices, config.image_keys)
             samples = [transform(r) for r in raw]
             count = len(samples)
             samples += [samples[-1]] * (batch_size - count)
@@ -171,7 +183,6 @@ def extract_features(
             if features.shape != (len(positions), encoded.shape[1]):
                 raise ValueError("Cache feature shape changed")
             features[start : start + count] = encoded
-            features.flush()
             state["completed_rows"] = start + count
             state["chunks"].append(
                 {
@@ -180,13 +191,16 @@ def extract_features(
                     "sha256": hashlib.sha256(encoded.astype(np.float32).tobytes()).hexdigest(),
                 }
             )
-            proof_tmp = output / "source_proof.tmp"
-            proof_tmp.write_text(json.dumps({**old_proof, **reader.source_proof()}, indent=2))
-            proof_tmp.replace(proof_path)
-            temporary = output / "progress.tmp"
-            temporary.write_text(json.dumps(state))
-            temporary.replace(progress)
-            print(json.dumps({"cache_rows": start + count, "total": len(positions)}), flush=True)
+            checkpoint_due = len(state["chunks"]) % checkpoint_batches == 0 or start + count == len(positions)
+            if checkpoint_due:
+                features.flush()
+                proof_tmp = output / "source_proof.tmp"
+                proof_tmp.write_text(json.dumps({**old_proof, **reader.source_proof()}, indent=2))
+                proof_tmp.replace(proof_path)
+                temporary = output / "progress.tmp"
+                temporary.write_text(json.dumps(state))
+                temporary.replace(progress)
+                print(json.dumps({"cache_rows": start + count, "total": len(positions)}), flush=True)
         np.save(output / "episode_uid.npy", np.asarray([k[0] for k in identities], dtype=str))
         np.save(output / "source_frame_index.npy", np.asarray([k[1] for k in identities], dtype=np.int64))
         # Resume can skip completed batches; revalidate previously-used inputs too.

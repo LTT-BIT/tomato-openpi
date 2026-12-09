@@ -381,3 +381,52 @@ def test_formal_actor_release_and_native_loader_preflight(real_io, tiny_model, t
     assert len(batch) == 4
     assert batch[1].shape == (1, 3, 58)
     assert batch[3].shape == (1, 3, 58)
+
+
+def test_batched_decode_matches_individual_nearest_pts_reads(real_io, tiny_model):
+    from openpi.policies.fr3_sharpa_policy import _parse_image
+    from openpi.training.recap_inputs import CAMERAS
+
+    v1, _ = real_io
+    _, config, _, _ = tiny_model
+    reader = V1Reader(v1)
+    try:
+        positions = [0, 2, 3, 7]
+        batch = reader.observations(positions, config.image_keys)
+        root, info, numeric = reader.episode("synthetic-uid")
+        for j, position in enumerate(positions):
+            for key in config.image_keys:
+                camera = next(k for k in CAMERAS[key] if k in info["features"])
+                path = root / info["video_path"].format(episode_chunk=0, episode_index=0, video_key=camera)
+                pixels = reader._video.read(path, [numeric["timestamp"][position]], 0.5 / 30 + 1e-6)  # noqa: SLF001
+                np.testing.assert_array_equal(batch[j]["image"][key], _parse_image(pixels[0].numpy()))
+    finally:
+        reader.close()
+
+
+def test_full_shard_merge_checks_exact_coverage_and_source_integrity(real_io, tiny_model, tmp_path):
+    from scripts.recap_full_cache import merge
+    from scripts.recap_full_cache import prepare
+    from scripts.recap_full_cache import verify
+
+    v1, norm = real_io
+    _, _, params, spec = tiny_model
+    work = tmp_path / "training/full-job"
+    job = prepare(v1, work, shards=1, expected_frames=8)
+    shard = job["shards"][0]
+    extract_features(v1, params, spec, norm, shard["cache"], selection=shard["selection"], batch_size=3)
+    output = tmp_path / "training/full-features"
+    report = merge(v1, work, output, params=params)
+    assert report["frames"] == 8
+    assert report["source_files_unchanged"]
+    assert report["pretrained_weights_unchanged"]
+    assert report["missing_frames"] == 0
+    assert report["duplicate_frames"] == 0
+    assert report["scope"] == "full-v1"
+    assert verify(v1, output, expected_frames=8)["status"] == "PASSED"
+    with pytest.raises(ValueError, match="coverage"):
+        verify(v1, output, expected_frames=9)
+    indices = np.load(shard["indices"])
+    np.save(shard["indices"], indices[::-1])
+    with pytest.raises(ValueError, match="plan was altered"):
+        merge(v1, work, tmp_path / "training/corrupt-merge")
