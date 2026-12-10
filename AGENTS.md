@@ -45,3 +45,5 @@
 - 2026-12-02用户确认209条示范＋DAgger BC首轮默认demo:bc=7:3，5:5作为对照，分组Loss权重默认均为1；比例允许在训练UI自由调整，改比例使用独立实验名。等数据处理与验收完成后再正式开训，本次不自动启动或排队，也不修改26/27/28/29运行中的共享代码。
 
 - 2026-12-04用户确认本轮先接入convert_data_job-worker/main的新BC训练派生成品，固定30Hz；RECAP暂缓。默认209条示范:BC=7:3，5:5对照及UI自定义比例保留。原生母本只溯源，不直接作为本轮训练输入；数据到位并验收后再由用户启动，不自动训练或排队，不更新26/27/28/29运行中的共享checkout。
+
+- 2026-12-10用户明确要求：训练工程放在本人home的workspace/code，确需冻结代码时放本人home的workspace/training_runtimes；禁止再把代码或权重放到/mnt/data/train_platform/runs临时任务目录。Sharpa权重统一保存/home/mengxiang/workspace/code/tomato-openpi-sharpa/checkpoints/<配置族>/<实验名>，与代码快照位置解耦；后续按既有OSS挂载归档流程校验归档，不能把另一个平台worker状态当作该流程的归档凭据。正在运行的代码和复现记录不得覆写；本轮1:1已完成与7:3运行中权重已同盘改名归位，旧运行路径通过兼容链接指向home，不能反向改回临时路径。

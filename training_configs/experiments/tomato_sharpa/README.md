@@ -627,3 +627,5 @@ bash scripts/python.sh -m scripts.run_training "$MODULE" --check
 本版明确使用普通π0.5、RTC=0；不将RECAP结果字段当作BC标签，不接入advantage。T3／相关噪声和训练期RTC对部分监督窗口需要独立适配验证，当前入口拒绝这些组合。代码与CPU测试通过不等于209条真实混训包验收、完整模型多卡容量／吞吐或实机采摘评估通过。
 
 新版BC的原始RGB由掩码适配器按30Hz帧号直接解码，沿用相同PyAV取帧规则；不让LeRobot将 `dagger.images_available` 等数值标志误判为RGB统计。动作与state仍使用独立联合归一化，来源成品和统计文件只读保留。
+
+BC权重输出与运行代码解耦：服务器默认使用本人home的 `workspace/code/tomato-openpi-sharpa/checkpoints/<配置族>/<实验名>`；可用绝对路径 `PI05_SHARPA_CHECKPOINT_ROOT` 显式指定，拒绝 `/mnt/data/train_platform/runs` 下的输出。冻结运行代码也应在本人home的 `workspace/training_runtimes` 下。旧运行路径可保留指向home权重的兼容链接，实际权重不再放在冻结代码目录；OSS归档沿用既有挂载路径、校验回执及保留源入口流程。
