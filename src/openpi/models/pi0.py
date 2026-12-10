@@ -68,6 +68,7 @@ class Pi0(_model.BaseModel):
         super().__init__(config.action_dim, config.action_horizon, config.max_token_len)
         self.pi05 = config.pi05
         self.rtc_max_delay = config.rtc_max_delay
+        self.advantage_condition_dropout = config.advantage_condition_dropout
         self.image_keys = config.image_keys
         paligemma_config = _gemma.get_config(config.paligemma_variant)
         action_expert_config = _gemma.get_config(config.action_expert_variant)
@@ -208,6 +209,8 @@ class Pi0(_model.BaseModel):
         augmentation_rng: at.KeyArrayLike | None = None,
         action_weights: at.Float[at.Array, "*b ah ad"] | None = None,
     ) -> at.Float[at.Array, "*b ah"] | at.Float[at.Array, "*b"]:
+        if train and self.advantage_condition_dropout:
+            observation = drop_advantage_condition(observation, rng, self.advantage_condition_dropout)
         if self.rtc_max_delay:
             preprocess_rng, noise_rng, time_rng, delay_rng = jax.random.split(rng, 4)
         else:
@@ -357,3 +360,15 @@ class Pi0(_model.BaseModel):
 
         x_0, _ = jax.lax.while_loop(cond, step, (noise, 1.0))
         return x_0
+
+
+def drop_advantage_condition(observation, rng, probability):
+    """Drop only the suffix tokens; retain stage/state tokens and all loss weights."""
+    if observation.unconditioned_tokenized_prompt is None or observation.unconditioned_tokenized_prompt_mask is None:
+        raise ValueError("Condition dropout requires paired stage-only tokenization")
+    choose = jax.random.bernoulli(jax.random.fold_in(rng, 17041), probability,
+                                  observation.state.shape[:-1])[..., None]
+    return observation.replace(
+        tokenized_prompt=jnp.where(choose, observation.unconditioned_tokenized_prompt, observation.tokenized_prompt),
+        tokenized_prompt_mask=jnp.where(choose, observation.unconditioned_tokenized_prompt_mask, observation.tokenized_prompt_mask),
+    )

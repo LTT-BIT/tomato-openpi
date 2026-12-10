@@ -96,7 +96,7 @@ def _code_inventory(config, *, root: pathlib.Path | None = None) -> dict[str, st
 
 
 def _source_identity(data_config: _config.DataConfig, source: Any) -> tuple[dict, np.ndarray]:
-    if getattr(data_config, "dagger_bc", False) or getattr(data_config, "recap_policy", False):
+    if data_config.recap_experience_root or getattr(data_config, "dagger_bc", False) or getattr(data_config, "recap_policy", False):
         return source.source_identity()
     if data_config.repo_id == "fake":
         size = len(source)

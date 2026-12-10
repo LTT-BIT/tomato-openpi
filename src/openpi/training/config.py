@@ -133,6 +133,8 @@ class DataConfig:
     # Optional explicit LeRobot video decoder (for example, "pyav").
     video_backend: str | None = None
     # Standard LeRobot Local RECAP columns, with mask-aware supervision passthrough.
+    recap_experience_root: str = ""
+    recap_experience_manifest_sha256: str = ""
     recap_local: bool = False
     recap_advantage_root: str = ""
     recap_advantage_metadata_sha256: str = ""

@@ -42,11 +42,8 @@ class PreserveLocalSupervision:
     def __call__(self, data):
         condition = np.asarray(data["recap.local01_condition"], np.int8)
         known = np.asarray(data["recap.local01_known"], bool)
-        horizon = np.asarray(data["recap.max_horizon"], np.int64)
-        mask = np.asarray(data["recap.action_mask"], bool)
-        action_weight = np.asarray(data.get("recap.action_weight", mask), np.float32)
-        if action_weight.shape != (58,) or not np.isfinite(action_weight).all() or np.any(action_weight < 0):
-            raise ValueError("Invalid published action weights")
+        horizon = np.asarray(data.get("source_recap.max_horizon", data["recap.max_horizon"]), np.int64)
+        mask = np.asarray(data.get("source_recap.action_mask", data["recap.action_mask"]), bool)
         actions = np.asarray(data["action"])
         h = actions.shape[0]
         if condition.shape != (4,) or known.shape != (4,) or horizon.shape != (4,) or mask.shape != (58,):
@@ -54,24 +51,20 @@ class PreserveLocalSupervision:
         if (
             np.any(condition[~known] != -1)
             or not np.isin(condition[known], [0, 1]).all()
-            or np.any(horizon[~known])
             or np.any(horizon < 0)
         ):
             raise ValueError("Unknown must remain unsupervised, not negative")
         weight = (
             (np.arange(h)[:, None] < np.repeat(horizon, PARTS)[None, :])
             & mask[None, :]
-            & np.repeat(known, PARTS)[None, :]
         )
         if "action_is_pad" in data:
             weight &= ~np.asarray(data["action_is_pad"], bool)[:, None]
         condition_valid = True
         if self.conditioner is not None:
             data, condition_valid = self.conditioner(data)
-            if not condition_valid:
-                weight[:] = False
         result = self.transform(data)
-        result["bc_action_weight"] = weight.astype(np.float32) * action_weight[None, :]
+        result["bc_action_weight"] = weight.astype(np.float32)
         result["actions"] = np.where(weight, result["actions"], 0).astype(np.float32)
         result["recap_supervision"] = {
             "quality_label": np.asarray(data["quality_label"], np.float32),

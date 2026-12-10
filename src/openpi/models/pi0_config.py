@@ -37,10 +37,13 @@ class Pi0Config(_model.BaseModelConfig):
     # JAX training-time RTC: uniformly sample a clean action prefix of length
     # 0..rtc_max_delay (inclusive). Zero preserves ordinary flow matching.
     rtc_max_delay: int = 0
+    advantage_condition_dropout: float = 0.0
 
     pytorch_compile_mode: str | None = "max-autotune"
 
     def __post_init__(self):
+        if not 0 <= self.advantage_condition_dropout <= 1:
+            raise ValueError("Invalid condition dropout probability")
         if (not isinstance(self.image_keys, tuple) or not self.image_keys
                 or any(not isinstance(k, str) or not k for k in self.image_keys)
                 or len(set(self.image_keys)) != len(self.image_keys)):

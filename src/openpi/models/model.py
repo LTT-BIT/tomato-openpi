@@ -99,6 +99,9 @@ class Observation(Generic[ArrayT]):
     # Tokenized prompt mask.
     tokenized_prompt_mask: at.Bool[ArrayT, "*b l"] | None = None
 
+    unconditioned_tokenized_prompt: at.Int[ArrayT, "*b l"] | None = None
+    unconditioned_tokenized_prompt_mask: at.Bool[ArrayT, "*b l"] | None = None
+
     # pi0-fast model specific fields.
 
     # Token auto-regressive mask (for FAST autoregressive model).
@@ -112,6 +115,8 @@ class Observation(Generic[ArrayT]):
         # Ensure that tokenized_prompt and tokenized_prompt_mask are provided together.
         if ("tokenized_prompt" in data) != ("tokenized_prompt_mask" in data):
             raise ValueError("tokenized_prompt and tokenized_prompt_mask must be provided together.")
+        if ("unconditioned_tokenized_prompt" in data) != ("unconditioned_tokenized_prompt_mask" in data):
+            raise ValueError("Unconditioned prompt and mask must be provided together")
         # If images are uint8, convert them to [-1, 1] float32.
         for key in data["image"]:
             if data["image"][key].dtype == np.uint8:
@@ -124,6 +129,8 @@ class Observation(Generic[ArrayT]):
             state=data["state"],
             tokenized_prompt=data.get("tokenized_prompt"),
             tokenized_prompt_mask=data.get("tokenized_prompt_mask"),
+            unconditioned_tokenized_prompt=data.get("unconditioned_tokenized_prompt"),
+            unconditioned_tokenized_prompt_mask=data.get("unconditioned_tokenized_prompt_mask"),
             token_ar_mask=data.get("token_ar_mask"),
             token_loss_mask=data.get("token_loss_mask"),
         )

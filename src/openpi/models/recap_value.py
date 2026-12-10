@@ -1,4 +1,4 @@
-"""One scalar head for global behavior quality, then expected feedback return."""
+"""One global scalar head. V2 regresses MC returns; quality loss is legacy v1 only."""
 
 import flax.nnx as nnx
 import jax
@@ -32,7 +32,7 @@ def encode_observation(backbone, observation):
     return jax.lax.stop_gradient(jnp.concatenate([pooled, observation.state.astype(jnp.float32)], axis=-1))
 
 
-def scalar_loss(head, features, targets, valid, *, objective="quality", positive_weight=1.0):
+def scalar_loss(head, features, targets, valid, *, objective="quality", positive_weight=1.0, huber_delta=1.0):
     """Balanced BCE for 0/1; scalar regression for returns. Unknown has no loss.
 
     Same head, two separately versioned stages. A quality logit is never used
@@ -46,14 +46,22 @@ def scalar_loss(head, features, targets, valid, *, objective="quality", positive
         loss = optax.sigmoid_binary_cross_entropy(prediction, target)
         weights = jnp.where(target == 1, positive_weight, 1.0) * valid
     else:
-        loss = optax.huber_loss(prediction, target, delta=1.0)
+        loss = optax.huber_loss(prediction, target, delta=huber_delta)
         weights = valid.astype(jnp.float32)
     return jnp.sum(jnp.where(valid, loss, 0) * weights) / jnp.maximum(weights.sum(), 1)
 
 
-def train_step(head, optimizer, features, targets, valid, *, objective="quality", positive_weight=1.0):
+def train_step(head, optimizer, features, targets, valid, *, objective="quality", positive_weight=1.0, huber_delta=1.0):
     def objective_fn(model):
-        return scalar_loss(model, features, targets, valid, objective=objective, positive_weight=positive_weight)
+        return scalar_loss(
+            model,
+            features,
+            targets,
+            valid,
+            objective=objective,
+            positive_weight=positive_weight,
+            huber_delta=huber_delta,
+        )
 
     loss, gradients = nnx.value_and_grad(objective_fn)(head)
     optimizer.update(gradients)

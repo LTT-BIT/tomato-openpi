@@ -6,6 +6,7 @@ import numpy as np
 from openpi import transforms
 from openpi.models import model
 from openpi.policies.fr3_sharpa_multimodal_policy import Fr3SharpaMultimodalInputs
+from openpi.policies.fr3_sharpa_policy import Fr3SharpaInputs
 from openpi.policies.fr3_sharpa_policy import _parse_image
 
 
@@ -15,7 +16,8 @@ class Fr3SharpaCropInputs(transforms.DataTransformFn):
     vector_statistics_image_independent = True
 
     def __call__(self, data: dict) -> dict:
-        result = Fr3SharpaMultimodalInputs(self.model_type)(data)
+        adapter = Fr3SharpaInputs if data.get("observation/canonical58", False) else Fr3SharpaMultimodalInputs
+        result = adapter(self.model_type)(data)
         crop = _parse_image(data["observation/interaction_image"])
         if crop.dtype != np.uint8 or crop.ndim != 3 or crop.shape[-1] != 3 or min(crop.shape[:2]) < 1:
             raise ValueError("Explicit RGB interaction image required")

@@ -583,10 +583,10 @@ def test_standard_advantage_join_never_uses_quality_as_condition(local_release, 
     transform = PreserveLocalSupervision(lambda d: {"actions": d["action"], "prompt": d["prompt"]}, condition)
     result = transform(raw)
     assert "negative" in result["prompt"]
-    assert result["bc_action_weight"].sum() == 0.25 * 3 * 58
+    assert result["bc_action_weight"].sum() == 3 * 58
     result = transform({**raw, "source_frame_index": 2})
     assert result["prompt"] == "Harvest tomatoes"
-    assert result["bc_action_weight"].sum() == 0
+    assert result["bc_action_weight"].sum() == 3 * 58
     assert not result["recap_supervision"]["condition_valid"]
     view = cfg.DataConfig(
         repo_id="fake",
@@ -598,7 +598,7 @@ def test_standard_advantage_join_never_uses_quality_as_condition(local_release, 
     )
     standard = data_loader.transform_dataset([raw, {**raw, "source_frame_index": 2}], view)
     assert "negative" in standard[0]["prompt"]
-    assert standard[1]["bc_action_weight"].sum() == 0
+    assert standard[1]["bc_action_weight"].sum() == 3 * 58
     metadata = json.loads((artifact / "metadata.json").read_text())
     write_json(artifact / "metadata.json", {**metadata, "diagnostic_only": True})
     with pytest.raises(ValueError, match="Diagnostic Advantage"):
@@ -614,3 +614,28 @@ def test_standard_advantage_join_never_uses_quality_as_condition(local_release, 
     write_json(artifact / "metadata.json", meta)
     with pytest.raises(ValueError, match="scalar sign"):
         AdvantageCondition(root, artifact, digest(artifact / "metadata.json"))
+
+
+def test_v2_native_flow_matching_dropout_preserves_stage_and_loss(tiny_model):
+    """The actual pi0 loss sees the stage-only prompt with unchanged action weights."""
+    model, config, _, _ = tiny_model
+    observation = config.fake_obs(1)
+    plain = jnp.zeros((1, config.max_token_len), jnp.int32)
+    conditioned = plain.at[:, :3].set(jnp.array([3, 4, 5]))
+    mask = jnp.ones_like(plain, bool)
+    observation = observation.replace(
+        tokenized_prompt=conditioned,
+        tokenized_prompt_mask=mask,
+        unconditioned_tokenized_prompt=plain,
+        unconditioned_tokenized_prompt_mask=mask,
+    )
+    actions = jnp.ones((1, 3, 58))
+    weights = jnp.ones_like(actions).at[:, 2].set(0)
+    key = jax.random.key(75)
+    model.advantage_condition_dropout = 1.0
+    loss_dropped = model.compute_loss(key, observation, actions, train=True, action_weights=weights)
+    model.advantage_condition_dropout = 0.0
+    expected = model.compute_loss(
+        key, observation.replace(tokenized_prompt=plain), actions, train=True, action_weights=weights
+    )
+    np.testing.assert_array_equal(loss_dropped, expected)

@@ -1,0 +1,422 @@
+{
+  "schema": "franka-sharpa-recap-v2-step2-report",
+  "date": "2026-12-10",
+  "branch": "franka-sharpa-recap",
+  "base_commit": "178909d",
+  "status": "code_and_cpu_verification_complete; formal_training_not_started",
+  "constraints": {
+    "source_data_modified": false,
+    "dagger_convert_ui_modified": false,
+    "gpu_used": false,
+    "formal_value_training_started": false,
+    "formal_policy_training_started": false,
+    "new_349_episode_real_vla_features_generated": 0,
+    "merged": false
+  },
+  "experience": {
+    "server": 29,
+    "directory": "/home/mengxiang/workspace/training_runtimes/recap_v2_prepare_20261210/experience-mc-v2-cpu-accepted",
+    "manifest_sha256": "d16ced795046d87fbc549c251ce3864cb961dffec3e8e9eb8f4921aa96faf0f2",
+    "frames_sha256": "1f429e85bf6c607a496be58bf49d5b2b61638d78a9a86d5286a547f660f8a84e",
+    "demo_manifest_sha256": "e534bd1750d64049215b5e7ff041c7db054e30b5d5699d90af90fb5060352d28",
+    "events_sha256": "d57d14bb008ae520641c6099bcb7e13d82ee92623f503aee8205205c8e439533",
+    "status": "value_predictions_pending",
+    "pending_fields": [
+      "predicted_value",
+      "raw_advantage",
+      "condition",
+      "indicator_source"
+    ],
+    "ready_field": "return_target: finite MC returns for all 1,236,503 frames"
+  },
+  "audit": {
+    "dagger_episodes": 140,
+    "dagger_frames": 626481,
+    "new_valid_dagger_starts": 596308,
+    "old_local_mask_rows": 150172,
+    "mask_mismatches": [],
+    "active_intervention_frames": 167871,
+    "unmatched_active_intervention_frames": 0,
+    "no_active_intervention_frames": 458610,
+    "event_reasons": {
+      "F02_retry": 201,
+      "F04_other": 55,
+      "F01_early": 128,
+      "F03_roll": 9
+    },
+    "demo_episodes": 209,
+    "demo_frames": 610022,
+    "demo_fps": [
+      30
+    ],
+    "demo_stage_errors": [],
+    "demo_prompts": [
+      "Left hand picks tomatoes into left basket while right hand holds truss",
+      "Right hand adjusts tomato truss position and orientation at the center",
+      "Right hand grasps and lifts the truss to the center",
+      "Right hand returns the held object to the right plate"
+    ],
+    "max_retained_episode_steps": 9672,
+    "data_modified": false,
+    "gpu_used": false,
+    "dagger_prompts": [
+      "Harvest all tomatoes into the left basket and return stem to right plate",
+      "Left hand picks tomatoes into left basket while right hand holds truss"
+    ],
+    "prompt_sets_equal": false,
+    "demo_only_prompts": [
+      "Right hand adjusts tomato truss position and orientation at the center",
+      "Right hand grasps and lifts the truss to the center",
+      "Right hand returns the held object to the right plate"
+    ],
+    "dagger_only_prompts": [
+      "Harvest all tomatoes into the left basket and return stem to right plate"
+    ],
+    "total_episodes": 349,
+    "total_frames": 1236503,
+    "participating_loss_frames": 1206330,
+    "original_local_negative_frames": 19962,
+    "retry_roll_negative_frames": 12438,
+    "retry_roll_outside_original_negative": 0,
+    "early_pre_window_policy_frames": 7524,
+    "percentile_candidate_frames": 444186,
+    "takeover_count_gt1_frames": 0,
+    "placed_takeover_costs": 393,
+    "missing_cost_count": 0,
+    "value_target": "MC gamma=1 to episode end; no bootstrap",
+    "mc_target_finite_frames": 1236503,
+    "new_valid_demo_starts": 610022
+  },
+  "loss_coverage": {
+    "old_dagger_local_valid_starts": 150172,
+    "new_dagger_valid_starts": 596308,
+    "additional_dagger_starts": 446136,
+    "added_demo_starts": 610022,
+    "new_total_actor_valid_starts": 1206330,
+    "actor_zero_action_weight_frames": 30173,
+    "value_target_frames": 1236503,
+    "note": "Uniformly sample every retained frame; a frame participates in actor loss only if at least one mask/horizon bit is valid."
+  },
+  "implementation": {
+    "value": {
+      "inputs": "frozen pi0 prefix2048 + normalized state58",
+      "head": "2106 -> 256 -> 1",
+      "parameters": 539649,
+      "target": "G_t=sum(reward[t:episode_end]), gamma=1",
+      "loss": "Huber(delta=1)",
+      "BCE_stage": false,
+      "bootstrap": false,
+      "bootstrap_refresh": false,
+      "epochs": 10,
+      "batch_size": 256,
+      "learning_rate": 0.0001,
+      "train_frames": 955572,
+      "validation_frames": 280931,
+      "train_episodes": 269,
+      "validation_episodes": 80,
+      "steps_per_epoch": 3733,
+      "steps_10_epochs": 37330,
+      "feature_bytes": 10416301272,
+      "reason": "1000 steps cover only 0.268 training-set passes; ten complete shuffled passes retain the tail batch. Validation episodes are excluded from optimization; convergence is not claimed.",
+      "local_cpu_training": "Supported once sealed feature cache and MC experience are copied locally; no remote backbone/videos required for Head fitting."
+    },
+    "reward": {
+      "ordinary": -0.00010339123242349049,
+      "takeover_last_policy_frame": -0.015612076095947064,
+      "success_terminal": 0,
+      "takeover_cost": 150,
+      "task_max_steps": 9672,
+      "time_axis": "retained frames, continuous across cleaning gaps and takeover boundaries",
+      "C_fail": null,
+      "C_fail_active": false
+    },
+    "conditions": {
+      "advantage_horizon": 50,
+      "execute_steps": 15,
+      "execute_steps_used_in_targets": false,
+      "candidate": "DAgger & is_policy & action_valid & not human & not retry_roll_forced",
+      "positive_fraction": 0.3,
+      "rank_ties": "ceil(N*0.3), deterministic UID/frame tie break",
+      "priority": [
+        "demo_forced=1",
+        "human_forced=1",
+        "retry_roll_forced=0",
+        "advantage_percentile",
+        "unconditioned=None"
+      ],
+      "early_pre_window": "advantage default; unconditioned optional at publication without re-extracting cache or re-fitting Value",
+      "unknown": "Original local01 preserved; never mapped to negative reward or used to zero actor weights."
+    },
+    "policy": {
+      "entry": "training_configs.experiments.tomato_sharpa.recap.policy_v2",
+      "source": "published conditions_ready experience -> standard LeRobotDataset sources",
+      "sampling": "all retained frames uniformly; no source ratio weights",
+      "action_weight": "source_recap.action_mask * max_horizon * real episode tail; no known/condition-valid/confidence factor",
+      "action_representation": "existing named canonical_vectors mapping followed by original in_hand204_b_crop DeltaActions; arms delta, hands absolute",
+      "demo_raw_dimensions": "state116/action58 -> existing named canonical58 mapping",
+      "crop": "original LeRobotFr3SharpaCropDataConfig pipeline and pre-exported 224x224 interaction stream; original preparation writes available=true for exported crop",
+      "norm_file": "/mnt/public_data/local-realrobot-train-data/checkpoints/mengxiang/tomato-openpi-sharpa/pi05_sharpa_in_hand204_b_crop_fullft_delta_v3_r1/mengxiang_tomato_in_hand204_b_crop_delta_v3_r1_s42_b256_s20000_c5000_1120_141024/15000/assets/tomato_in_hand204_rgb_crop_v3_r1_delta_30hz/norm_stats.json",
+      "norm_sha256": "a623ccc815822fe086d66e8c2ce6f65d0f948189bb28ca49fb875506e95f5386",
+      "checkpoint": "/mnt/public_data/local-realrobot-train-data/checkpoints/mengxiang/tomato-openpi-sharpa/pi05_sharpa_in_hand204_b_crop_fullft_delta_v3_r1/mengxiang_tomato_in_hand204_b_crop_delta_v3_r1_s42_b256_s20000_c5000_1120_141024/15000",
+      "lora": "VLM attention+FFN rank16; action expert attention+FFN rank32; adapters only, all base parameters frozen",
+      "loader": "full parameter key/shape/finite validation, deterministic cosine A, B=0; no missing base parameter completion; policy backbone fingerprint must match feature/Value lineage",
+      "batch_size": 32,
+      "fsdp_devices": 8,
+      "num_train_steps": 20000,
+      "auto_start": false,
+      "prompt": "{original instruction} Advantage: positive. / negative.; default inference positive, no CFG",
+      "dropout": "30% stage-only paired token selection in native flow-matching training; action weights unchanged"
+    }
+  },
+  "checkpoint_and_cpu_checks": {
+    "full_checkpoint_cpu_restore": true,
+    "real_source_smoke": {
+      "cpu_only": true,
+      "formal_training_started": false,
+      "actual_vla_features_extracted": false,
+      "prefix_stub": "zeros; head contract smoke only, not a valid feature cache",
+      "actual_lerobot_samples": [
+        {
+          "episode_uid": "demo:c5cccd88dc63830c:0",
+          "role": "demo",
+          "frame": 10,
+          "image_shapes": {
+            "base_0_rgb": [
+              224,
+              224,
+              3
+            ],
+            "left_wrist_0_rgb": [
+              224,
+              224,
+              3
+            ],
+            "right_wrist_0_rgb": [
+              224,
+              224,
+              3
+            ],
+            "interaction_0_rgb": [
+              224,
+              224,
+              3
+            ]
+          },
+          "norm_sha256": "a623ccc815822fe086d66e8c2ce6f65d0f948189bb28ca49fb875506e95f5386"
+        },
+        {
+          "episode_uid": "demo:c5cccd88dc63830c:1",
+          "role": "demo",
+          "frame": 10,
+          "image_shapes": {
+            "base_0_rgb": [
+              224,
+              224,
+              3
+            ],
+            "left_wrist_0_rgb": [
+              224,
+              224,
+              3
+            ],
+            "right_wrist_0_rgb": [
+              224,
+              224,
+              3
+            ],
+            "interaction_0_rgb": [
+              224,
+              224,
+              3
+            ]
+          },
+          "norm_sha256": "a623ccc815822fe086d66e8c2ce6f65d0f948189bb28ca49fb875506e95f5386"
+        },
+        {
+          "episode_uid": "18a05956d00d5fdc9752120b0633105a",
+          "role": "dagger",
+          "frame": 30,
+          "image_shapes": {
+            "base_0_rgb": [
+              224,
+              224,
+              3
+            ],
+            "left_wrist_0_rgb": [
+              224,
+              224,
+              3
+            ],
+            "right_wrist_0_rgb": [
+              224,
+              224,
+              3
+            ],
+            "interaction_0_rgb": [
+              224,
+              224,
+              3
+            ]
+          },
+          "norm_sha256": "a623ccc815822fe086d66e8c2ce6f65d0f948189bb28ca49fb875506e95f5386"
+        },
+        {
+          "episode_uid": "583bdaeabf60558a8a1a83010dfb699c",
+          "role": "dagger",
+          "frame": 30,
+          "image_shapes": {
+            "base_0_rgb": [
+              224,
+              224,
+              3
+            ],
+            "left_wrist_0_rgb": [
+              224,
+              224,
+              3
+            ],
+            "right_wrist_0_rgb": [
+              224,
+              224,
+              3
+            ],
+            "interaction_0_rgb": [
+              224,
+              224,
+              3
+            ]
+          },
+          "norm_sha256": "a623ccc815822fe086d66e8c2ce6f65d0f948189bb28ca49fb875506e95f5386"
+        }
+      ],
+      "in_memory_condition_contract_tests": [
+        {
+          "synthetic_condition": null,
+          "samples": 4,
+          "action_supervision_preserved": true,
+          "stage_only_tokens_available": true
+        },
+        {
+          "synthetic_condition": 0,
+          "samples": 4,
+          "action_supervision_preserved": true,
+          "stage_only_tokens_available": true
+        },
+        {
+          "synthetic_condition": 1,
+          "samples": 4,
+          "action_supervision_preserved": true,
+          "stage_only_tokens_available": true
+        }
+      ],
+      "head_forward_backward_save_resume": true,
+      "loss": 0.2645040452480316,
+      "fullft_lora": {
+        "base_leaves": 51,
+        "adapter_leaves": 20,
+        "all_base_values_preserved": true,
+        "all_lora_b_zero": true,
+        "random_base_completion": false
+      }
+    },
+    "unit_integration_tests": {
+      "passed": 32,
+      "log": ".cache/recap/experience-v2-20261210/mc/tests-delivery.log",
+      "known_warnings": "dependency deprecations"
+    },
+    "ruff": "passed",
+    "git_diff_check": "passed",
+    "GPU_capacity_or_real_backbone_forward_verified": false
+  },
+  "prediction_installed_audit": {
+    "archives_scanned": 125,
+    "takeovers": 393,
+    "by_reason": {
+      "F01_early": {
+        "takeovers": 128,
+        "latest_event_found": 0,
+        "complete_action_blocks": 0,
+        "audit_errors": 0
+      },
+      "F02_retry": {
+        "takeovers": 201,
+        "latest_event_found": 0,
+        "complete_action_blocks": 0,
+        "audit_errors": 0
+      },
+      "F03_roll": {
+        "takeovers": 9,
+        "latest_event_found": 0,
+        "complete_action_blocks": 0,
+        "audit_errors": 0
+      },
+      "F04_other": {
+        "takeovers": 55,
+        "latest_event_found": 0,
+        "complete_action_blocks": 0,
+        "audit_errors": 0
+      }
+    },
+    "method": "All JSON/std_msgs String MCAP channels plus JSONL sidecars; latest installation at or before human_start; require complete nested finite 50x58 tensor.",
+    "unparsed_prediction_topics": [],
+    "external_array_files": [],
+    "conclusion": "No prediction_installed event found; no corresponding full action blocks available. Observed executed 58D targets are not full future action chunks."
+  },
+  "feature_cache_resources": {
+    "episodes": 349,
+    "frames": 1236503,
+    "dimensions": 2106,
+    "dtype": "float32",
+    "matrix_bytes": 10416301272,
+    "recommended_free_storage_bytes": 20000000000,
+    "old_cache_search": {
+      "searched_directories": 1291,
+      "candidates": [],
+      "old_path_exists": false
+    },
+    "reuse": "Old cache not located in bounded search; old tier_a_b1_20hz backbone is not accepted for this specified pi0. New complete cache is required.",
+    "GPU_extraction_estimate": "32-40GB VRAM per device, batch8-16; not benchmarked",
+    "provisional_full_extraction_gpu_hours": [
+      24,
+      48
+    ],
+    "time_estimate_basis": "Earlier unmeasured 8-device 3-6h estimate; not a reservation, throughput measurement or current execution authorization. Establish actual runtime using an approved small single-card probe first.",
+    "possible_GPU_smoke": "server29 only, one confirmed idle card, 32GB reserved, rough 5-15min; report and approval required before execution",
+    "value_head": "CPU supported; GPU optional, rough 4-8GB; no full Value fit performed",
+    "storage_scope": "new feature matrix, indexes, temporary payloads and small head checkpoints; excludes existing videos and pi0 checkpoint"
+  },
+  "post_value_scripts": {
+    "entry": "python -m scripts.recap_v2",
+    "value_validation": "analyze --inputs <MC experience> --predictions <fit/predictions.parquet> --output <new dir>",
+    "paired_residual": "(V(t+50)-V(t))-(G(t+50)-G(t)); same episode, held-out episodes only, population std",
+    "reference_scales": {
+      "50/9672": 0.005169561621174525,
+      "150/9672": 0.015508684863523574
+    },
+    "currently_measured_validation_metrics": null,
+    "condition_publication": "publish --inputs ... --values ... --output ... [--early-pre-window unconditioned]",
+    "requested_diagnostics": [
+      "all/source positive and unconditioned proportions",
+      "demo vs DAgger policy raw A quantiles",
+      "Retry/Roll raw A signs",
+      "Early pre-window A traces",
+      "event V and deltaV50 curves with same-episode same-stage normal windows and unmatched counts"
+    ],
+    "diagnostics_command": "analyze --inputs <conditions_ready> --output <new dir>",
+    "post_policy_probe": "probe --inputs <conditions_ready> --policy-params <trained params> --indices ... --output <new dir> --gpu-approved; same observations/noise, full positive/negative chunks and physical action differences",
+    "diagnostics_or_experiments_run": false
+  },
+  "pending_before_formal_training": [
+    "Authorize and benchmark real pi0 feature extraction on one idle server29 GPU before any GPU execution; full349 cache has not been generated.",
+    "Fit/evaluate the real MC Value after cache completion; MAE/RMSE and paired residual std are not yet available.",
+    "Confirm acceptance of preserved DAgger whole-task prompt versus demo coarse-stage prompt difference; no manual stage relabeling performed.",
+    "Validate GPU memory/throughput and policy capacity; keep auto_start=false and require explicit formal-training authorization.",
+    "C_fail remains inactive/null because all349 episodes are successful; its future value requires a separate decision only if failures are introduced."
+  ],
+  "artifacts": {
+    "per_episode_masks": ".cache/recap/experience-v2-20261210/mc/audit-v2-final/dagger_masks.csv",
+    "source_audit_report": ".cache/recap/experience-v2-20261210/mc/audit-v2-final/report.json",
+    "393_event_prediction_audit": ".cache/recap/experience-v2-20261210/mc/prediction-audit.json",
+    "cpu_smoke_report": ".cache/recap/experience-v2-20261210/mc/cpu-smoke-delivery-report.json"
+  }
+}

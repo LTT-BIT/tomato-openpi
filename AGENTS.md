@@ -1,5 +1,7 @@
 # 本仓库开发约定
 
+- 2026-12-10 RECAP v2 最新要求覆盖下述旧 BCE/TD/known 门控规则：349 条、30Hz、原始数据只读；单个冻结 VLA 特征+state 的整体标量 Value Head，直接回归 gamma=1 的 episode MC 回报，无 BCE、无 bootstrap 刷新。N=50 仅用于 Advantage。策略监督只由 source_recap.action_mask 与 max_horizon 决定；示范/人工强制正，Retry/Roll 已有负窗口强制负；百分位只在 is_policy & action_valid 的剩余帧内排序，其余始终无条件。Early 默认 advantage，可选 unconditioned。checkpoint/data/crop/delta_v3/norm 复用 in_hand204_b_crop 的全量微调 15000；新 LoRA 适配器显式确定性初始化且初始增量为零，任何基础参数缺失或形状不符直接失败。仅 CPU smoke，不正式训练；GPU 验证只允许先报告后在29空闲单卡执行。所有派生结果写新版本目录。验证后中文提交推送 franka-sharpa-recap，不合并。
+
 - 2026-12-09用户授权修复Return覆盖并提交推送，不启动正式训练。当前使用只读派生n-step TD：连续有效段内最多50步，在最后已观测有效状态bootstrap，真实终点才归零；同一整体标量Head的冻结预测向量每100步刷新，分类输出层进入Value阶段归零，保留质量隐藏特征。TD覆盖607752帧、负反馈19939/19962、正反馈129986/130210；旧MC列仅审计。正式Value训练效果、Advantage和策略容量仍需验收，原始数据/既有缓存只读。本地输入包仍未准备，不自动开训。
 
 - 2026-12-09用户授权统一新版2秒标准LeRobot入口 `RECAP/local/2.0s/v1-20261209`，直接消费已存整体quality字段；经核验的独立缓存视图复用626481帧真实VLA特征，原缓存及数据只读。正式策略使用LocalRecapDataConfig和模型Advantage条件；单一标量Value Head，Unknown不作负样本。完成离线验证后中文提交推送franka-sharpa-recap，不启动正式训练；诊断Advantage禁止用于正式发布。

@@ -1,4 +1,45 @@
-# Franka–Sharpa RECAP：整体行为质量与反馈回报
+# Franka–Sharpa RECAP v2
+
+当前入口是 `v2.json`、`policy_v2.py` 和 `python -m scripts.recap_v2`。`auto_start=false`，没有启动正式训练。下方 v1 说明仅用于复核历史产物，不再作为 v2 的目标、缓存或策略入口。
+
+## 数据与目标
+
+349 条、1,236,503 帧、30Hz：209 示范 610,022 帧，140 DAgger 626,481 帧。只读原始数据，独立 experience 版本保存 reward、MC `return_target`、待推理的 predicted_value/raw_advantage/condition/indicator_source 和原始 local01 标签。`return_target=G_t=sum(reward[t:episode_end])`，gamma=1，不 bootstrap，不使用 BCE。清洗时间断点和接管开始/结束不终止轨迹。最后成功帧 reward=0；其余每帧 -1，393 次接管分别在 human_start 之前最后一个保留策略帧额外 -150，统一除以 9672。`execute_steps=15` 仅记录部署元数据，模型动作块50步。
+
+N=50 仅用于 `A=sum(reward[t:t+50])+V(t+50)-V(t)`；到真实终点取剩余 reward，终点之外 Value 为0，不跨 episode。experience 中 `td_*` 是这项 Advantage 窗口的可校验索引，不是 Value 的训练目标。发布条件不会覆盖 MC return_target。
+
+条件优先级：示范=1、人工=1、已有 Local 2s 负窗口中 Retry/Roll 策略帧=0；其余 is_policy & action_valid 的 DAgger 帧按 A 排序，前30%为1（ceil，UID/帧打破并列）。剩余帧 condition=null、indicator_source=unconditioned，始终只保留阶段指令。`early_pre_window` 默认为 advantage，备选 unconditioned 仅排除已有 Early 2s 窗口策略帧；也可在 publish 时传 `--early-pre-window unconditioned` 写入全新条件版本，复用同一缓存/MC Value，无需重新提取特征。local01 Unknown 保留原值，既不作负例，也不屏蔽动作监督。
+
+标准 LeRobotDataset 读取14个示范包及 Local RECAP；调用已有 canonical_vectors 具名映射，按全部保留帧均匀 epoch_shuffle，不按来源加权。动作权重只取 full 的 source_recap.action_mask × max_horizon（并与真实episode尾部有效位相交），不取 local known、不因缺条件清零、不乘置信度。包括无条件帧在内，合法动作照常监督。
+
+示范与 DAgger prompt 集合不相同：共同项只有 harvest 阶段指令；示范另有 pickup/adjust/return 三条阶段指令，DAgger另有整任务目标指令。训练侧保留原文，不将整任务目标伪装成粗阶段标注；详细字符串见 audit 的 report.json。是否接受这项 prompt 差异留作正式策略启动前的确认项。
+
+## 冻结特征与策略
+
+π⁰ 固定为 v2.json 指定的 in_hand204_b_crop full-FT 15000。直接调用原训练模块的 data factory，复用 DeltaActions（双臂 delta，手部 absolute）、四视图 crop 输入、224 resize、状态token化与 checkpoint 自带58维 quantile norm。只增加具名相机别名及 canonical58 标记，不另写映射或 crop 算法。已有 interaction 视频直接输入，不重新生成ROI；availability 使用显式字段或既有 BC 的导出视频可用约定（原checkpoint数据准备器 prepare_tomato_in_hand.py 也对导出crop逐帧写入 available=true），独立于定位质量。原checkpoint的离线ROI使用未来标注，不能据此宣称在线crop已验证。
+
+Value 始终只有一个2048+58→256→1 Head。新缓存需要覆盖全部349条，用原阶段指令且不带 Advantage，保存输入manifest、checkpoint参数和norm哈希。旧626,481帧缓存路径已失效，受限目录搜索未找到；旧模型/归一化身份也不适用于本次π⁰，不能伪造复用。
+
+默认Value训练10个训练集完整遍历，每轮确定性打乱且保留尾批；按UID哈希留出验证集（seed=0：269条/955,572训练帧，80条/280,931验证帧）。batch256、lr1e-4、Huber delta1，37,330更新步；没有bootstrap_refresh。旧1000步仅约0.27个训练集遍历，不足以覆盖训练帧。10轮用于提供足够优化预算，不宣称收敛；最终以验证误差判断。每轮独立checkpoint保存Head、optimizer、epoch/step；恢复到新目录且逐项核对输入和配置，采样顺序由seed+epoch恢复。验证集不参与训练。
+
+策略用 `PI05_RECAP_EXPERIENCE=<conditions_ready目录>` 和 `policy_v2.build_config()` 进入既有 `scripts.run_training` 入口；准备阶段不执行。batch32、FSDP8、20000步；VLM/action expert 均LoRA（attention+FFN，rank分别16/32），仅适配器参与优化，其余基础参数全部冻结。51个基础叶必须完整匹配、逐项校验；新增LoRA A为确定性余弦基、B为0，初始增量为0，禁止随机补基础权重。阶段指令在前，后接 `Advantage: positive.` / `Advantage: negative.`；30%训练条件丢弃选择阶段-only token，不删阶段、不改动作权重。推理默认positive，无CFG；传入None明确表示无条件。
+
+## 准备、检查与后续顺序
+
+1. `python -m scripts.recap_v2 prepare --config training_configs/experiments/tomato_sharpa/recap/v2.json --output <全新experience目录>`：纯CPU生成MC目标及Advantage窗口索引，Value/条件保持null。
+2. `python -m scripts.recap_v2_audit --demo-manifest <冻结清单> --local-root <Local2s> --experience <experience目录> --output <全新audit目录>`：输出report.json与140条逐条dagger_masks.csv。
+3. `JAX_PLATFORMS=cpu CUDA_VISIBLE_DEVICES= python -m scripts.recap_v2_cpu_smoke --inputs <experience> --output <新smoke目录> --check-weights`：真实LeRobot/预处理与CPU权重检查；Head smoke使用明确标记的零前缀，不是实际VLA特征或正式Value训练。
+4. 资源报告获准后，才运行 `recap_v2 extract --inputs ... --output ... --gpu-approved`，随后 `JAX_PLATFORMS=cpu recap_v2 fit --device cpu --inputs ... --cache ... --output ...`（本地CPU可训练Head；若用GPU则指定 `--device gpu --gpu-approved`）。此轮不执行。GPU验证命令锁定当前29主机且只允许一张已确认空闲卡；主机身份变化需重新核查。缓存占10,416,301,272字节（10.42GB），含索引/临时文件预留20GB；提取暂估32–40GB显存、batch8–16，单卡时间待实测。先前8卡3–6小时估算未经基准，不构成当前执行授权。
+5. `recap_v2 analyze --inputs <输入experience> --predictions <fit输出predictions.parquet> --output <新诊断目录>`：MAE/RMSE及验证集同episode成对残差 `[(V[t+50]-V[t])-(G[t+50]-G[t])]` 的标准差。与50/9672=0.00516956、150/9672=0.01550869比较，报告比值。建议成对残差std小于0.00517后再相信细粒度50帧优势；只小于0.01551最多支持接管成本尺度，不能据此宣称细粒度排序可靠。上述为验收参考，不是本轮测得性能。
+6. `publish --inputs ... --values <带MC训练证明的predictions.parquet> --output <全新conditions_ready目录>`，再执行 `analyze --inputs <conditions_ready> --output <新分析目录>`：全体及分来源正/无条件比例、demo/DAgger A分布、Retry/Roll原始A正负、Early前A曲线、V/ΔV曲线与同episode同阶段正常窗口。匹配不到的事件单独计数，不跨阶段伪造对照。这些都是后续离线诊断，不是对比或消融实验。
+7. 策略获准训练完成后 `probe --inputs <conditions_ready> --policy-params <策略params> --indices ... --output <新目录> --gpu-approved`：同观测同噪声positive/negative各输出50×58完整动作块，记录物理目标动作差异；本轮只提供脚本。
+
+原始MCAP审计另需 `mcap`、`lz4`、`zstandard`；可安装在独立审计环境或临时依赖目录，不改清洗仓库及公共训练环境。
+
+`recap_prediction_audit.py`独立只读扫描MCAP的JSON/String topics与events.jsonl，按human_start前最近prediction_installed统计完整50×58动作块；逐事件结果不用于重新标注或训练。没有事件和有事件但缺完整块分开报告，executed frame action不能当作未执行完整动作块。
+
+## 历史 v1（保留兼容，不作为本轮入口）
+
 
 本实验统一使用新版2秒 Local RECAP 标准 LeRobot v2.1 数据。训练分支为 `franka-sharpa-recap`；现有整体局部反馈直接监督一个标量 Value Head。数据、视频、既有VLA权重与原特征缓存均只读，训练产物另存。
 
