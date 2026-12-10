@@ -55,6 +55,8 @@ def tiny_table():
     return pa.table(
         {
             "episode_uid": uid,
+            "stage_prompt": [PLAN["dagger_stage_prompt_map"]["harvest_1"]] * n,
+            "stage_filled": np.zeros(n, bool),
             "source_frame_index": np.arange(n),
             "role": ["demo", "dagger", "dagger", "dagger", "dagger", "dagger", "dagger", "dagger", "dagger", "dagger"],
             "is_human": [False, True, False, False, False, False, False, False, False, False],
@@ -124,6 +126,10 @@ def test_dropout_only_selects_prompt_and_preserves_state():
     np.testing.assert_array_equal(out.state, obs.state)
     np.testing.assert_array_equal(drop_advantage_condition(obs, jax.random.key(1), 0.0).tokenized_prompt, 2)
     assert advantage_prompt("Harvest", None) == "Harvest"
+    assert (
+        AdvantagePrompt()({"prompt": "Harvest", "recap.stage_filled": True, "recap.condition": 1})["prompt"]
+        == "Harvest"
+    )
     assert AdvantagePrompt()({"prompt": "Harvest"})["prompt"] == "Harvest Advantage: positive."
 
 
@@ -214,25 +220,35 @@ def test_prediction_audit_requires_complete_nested_block():
     assert not full_block({"actions": [[0.0] * 58] * 15})
 
 
-def test_cpu_mc_fit_complete_epochs_and_epoch_resume(monkeypatch, tmp_path):
+def test_cpu_crossfit_early_stop_and_resume(monkeypatch, tmp_path):
+    import shutil
+
     import pyarrow.parquet as pq
 
     from openpi.training import recap_experience_value as value
-    from openpi.training.recap_head import uid_validation
+    from openpi.training.recap_crossfit import validate_oof
 
     monkeypatch.setenv("WANDB_MODE", "disabled")
-    train = next(f"u{i}" for i in range(100) if not uid_validation(f"u{i}"))
-    val = next(f"u{i}" for i in range(100) if uid_validation(f"u{i}"))
+    uid = np.repeat([f"u{i}" for i in range(20)], 60)
     table = pa.table(
         {
-            "episode_uid": [train] * 4 + [val] * 4,
-            "source_frame_index": [0, 1, 2, 3] * 2,
-            "return_target": [-0.3, -0.2, -0.1, 0] * 2,
+            "episode_uid": uid,
+            "role": np.repeat(["demo", "dagger"] * 10, 60),
+            "source_frame_index": np.tile(np.arange(60), 20),
+            "return_target": np.tile(np.arange(-59, 1) / 9672, 20),
+            "value_near_takeover": np.tile((np.arange(60) == 0) | (np.arange(60) >= 50), 20),
         }
     )
-    options = {**PLAN["head"], "epochs": 2, "batch_size": 3, "hidden_dim": 4}
+    options = {
+        **PLAN["head"],
+        "max_epochs": 4,
+        "early_stop_patience": 1,
+        "early_stop_min_delta": 1e6,
+        "batch_size": 8,
+        "hidden_dim": 4,
+    }
     meta = {"config": {**PLAN, "head": options}, "episodes": []}
-    x = np.random.default_rng(0).normal(size=(8, 2106)).astype(np.float32)
+    x = np.random.default_rng(0).normal(size=(len(table), 2106)).astype(np.float32)
     monkeypatch.setattr(value, "load_cache", lambda *a: (x, meta, table, {"backbone_sha256": "a" * 64}))
     inputs = tmp_path / "inputs"
     inputs.mkdir()
@@ -241,26 +257,56 @@ def test_cpu_mc_fit_complete_epochs_and_epoch_resume(monkeypatch, tmp_path):
     cache.mkdir()
     (cache / "manifest.json").write_text("{}")
     full = tmp_path / "fit"
+    interrupted = tmp_path / "interrupted"
     resumed = tmp_path / "resume"
     run = value.fit(cache, inputs, full, device="cpu")
-    assert run["train_frames"] == 4
-    assert run["steps"] == 4
-    value.fit(cache, inputs, resumed, device="cpu", resume=full / "epoch-001")
+    report = json.loads((full / "validation.json").read_text())
+    assert len(report["folds"]) == 5
+    assert all(f["early_stopped"] and f["trained_epochs"] == 2 and f["best_epoch"] == 1 for f in report["folds"])
+    assert report["pooled_oof"]["global"]["validation_frames"] == len(table)
+    assert report["pooled_oof"]["near_takeover"]["paired_residual_pairs"] > 0
+    assert set(report["pooled_oof"]["global"]["reference_comparison"]) == {"0.0052", "0.0155"}
+    scores = pq.read_table(full / "predictions.parquet")
+    proof = json.loads((full / "predictions.json").read_text())
+    validate_oof(table, scores, proof)
+    interrupted.mkdir()
+    shutil.copy2(full / "config.json", interrupted / "config.json")
+    for f in range(5):
+        dst = interrupted / f"fold-{f}"
+        dst.mkdir()
+        shutil.copytree(full / f"fold-{f}" / "epoch-001", dst / "epoch-001")
+    value.fit(cache, inputs, resumed, device="cpu", resume=interrupted)
     np.testing.assert_array_equal(
-        pq.read_table(full / "predictions.parquet")["predicted_value"],
-        pq.read_table(resumed / "predictions.parquet")["predicted_value"],
+        scores["predicted_value"], pq.read_table(resumed / "predictions.parquet")["predicted_value"]
     )
-    assert json.loads((full / "validation.json").read_text())["validation_frames"] == 4
+    forged = {**proof, "fold_plan": [dict(p) for p in run["fold_plan"]]}
+    forged["fold_plan"][0]["train_uids"] = (
+        forged["fold_plan"][0]["train_uids"] + forged["fold_plan"][0]["outer_test_uids"]
+    )
+    with pytest.raises(ValueError, match="leakage"):
+        validate_oof(table, scores, forged)
 
 
 def test_publish_preserves_mc_and_source_and_allows_early_override(tmp_path):
     import pyarrow.parquet as pq
 
     from openpi.training.recap import digest
+    from openpi.training.recap_crossfit import episode_folds
+    from openpi.training.recap_crossfit import split_fold
     from openpi.training.recap_experience import publish_conditions
     from openpi.training.recap_experience_policy import load_experience
 
-    table = tiny_table()
+    base = tiny_table()
+    table = pa.concat_tables(
+        [
+            base.set_column(
+                base.column_names.index("episode_uid"), "episode_uid", pa.array([f"e{i}"] * len(base))
+            ).set_column(
+                base.column_names.index("role"), "role", pa.array(["demo" if i % 2 == 0 else "dagger"] * len(base))
+            )
+            for i in range(10)
+        ]
+    )
     for name, kind in [
         ("predicted_value", pa.float64()),
         ("raw_advantage", pa.float64()),
@@ -288,6 +334,7 @@ def test_publish_preserves_mc_and_source_and_allows_early_override(tmp_path):
                 "episode_uid": table["episode_uid"],
                 "source_frame_index": table["source_frame_index"],
                 "predicted_value": np.zeros(len(table)),
+                "prediction_fold": episode_folds(table, 3),
             }
         ),
         values,
@@ -301,6 +348,15 @@ def test_publish_preserves_mc_and_source_and_allows_early_override(tmp_path):
                 "experience_manifest_sha256": digest(inputs / "manifest.json"),
                 "predictions_sha256": digest(values),
                 "seed": 3,
+                "prediction_method": "episode_5fold_crossfit",
+                "fold_plan": [
+                    {
+                        "train_uids": sorted(set(np.asarray(table["episode_uid"])[a])),
+                        "inner_validation_uids": sorted(set(np.asarray(table["episode_uid"])[b])),
+                        "outer_test_uids": sorted(set(np.asarray(table["episode_uid"])[c])),
+                    }
+                    for a, b, c in [split_fold(table, episode_folds(table, 3), f, 3, 0.2) for f in range(5)]
+                ],
             }
         )
     )
@@ -309,7 +365,103 @@ def test_publish_preserves_mc_and_source_and_allows_early_override(tmp_path):
     published, frames = load_experience(output, require_conditions=True)
     assert published["value_split_seed"] == 3
     assert published["config"]["early_pre_window"] == "unconditioned"
-    assert frames["condition"][5].as_py() is None
+    assert frames["condition"][15].as_py() is None
     assert frames["return_target"].equals(table["return_target"])
     assert frames["local01_condition"].equals(table["local01_condition"])
     assert digest(inputs / "frames.parquet") == meta["frames_sha256"]
+
+
+def test_stage_fill_mapping_and_ambiguous_transition_guard():
+    from openpi.training.recap_experience import stage_instructions
+
+    config = {**PLAN, "stage_fill": {**PLAN["stage_fill"], "max_fraction_per_episode": 0.9}}
+    prompts, filled, position, resolved = stage_instructions(
+        [None, "pickup", None, "pickup", "harvest_1", None], config
+    )
+    assert resolved == ["pickup", "pickup", "pickup", "pickup", "harvest_1", "harvest_1"]
+    assert position == ["beginning", "recorded", "middle", "recorded", "recorded", "end"]
+    assert filled.sum() == 3
+    assert prompts[0] == PLAN["dagger_stage_prompt_map"]["pickup"]
+    with pytest.raises(ValueError, match="distinct phases"):
+        stage_instructions(["pickup", None, "harvest_1"], config)
+    with pytest.raises(ValueError, match="Concentrated"):
+        stage_instructions([None] * 10 + ["pickup"], PLAN)
+
+
+def test_filled_stage_overrides_forced_conditions_and_excludes_rank():
+    t = tiny_table()
+    filled = np.array([False, True, True, False, False, True, False, False, False, False])
+    t = t.set_column(t.column_names.index("stage_filled"), "stage_filled", pa.array(filled))
+    _, label, source = conditions(t, np.zeros(len(t)), PLAN)
+    assert all(label[i] is None and source[i] == "unconditioned" for i in [1, 2, 5])
+    assert (label[6:] == 1).sum() == 2
+
+
+def test_near_sampler_quota_coverage_reproducibility_and_no_holdout():
+    from openpi.training.recap_crossfit import near_batches
+
+    train = np.array([True] * 20 + [False] * 4)
+    near = np.array([True] * 5 + [False] * 19)
+    batches = list(near_batches(train, near, 8, 0.25, 7, 2, 0))
+    repeated = list(near_batches(train, near, 8, 0.25, 7, 2, 0))
+    for a, b in zip(batches, repeated, strict=True):
+        assert len(a) == 8
+        assert near[a].sum() == 2
+        assert train[a].all()
+        np.testing.assert_array_equal(a, b)
+    assert set(np.concatenate(batches)) == set(np.flatnonzero(train))
+
+
+def test_value_neighborhood_uses_source_seconds_and_human_union():
+    from openpi.training.recap_experience import value_neighborhood
+
+    ts = np.array([0, 1, 6, 10, 11]) * 1_000_000_000
+    policy = np.array([True, True, True, False, True])
+    human = np.array([False, False, False, True, False])
+    near = value_neighborhood(ts, policy, human, [{"human_start_ns": 10_000_000_000}], 5)
+    assert near.tolist() == [False, False, True, True, False]
+
+
+def test_cache_requires_mapped_stage_prompts_and_is_portable_without_backbone(tmp_path):
+    import pyarrow.parquet as pq
+
+    from openpi.training.recap import digest
+    from openpi.training.recap_experience_value import load_cache
+
+    table = tiny_table()
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    pq.write_table(table, inputs / "frames.parquet")
+    meta = {
+        "schema": "recap-experience-v2",
+        "config": PLAN,
+        "episodes": [],
+        "frames_sha256": digest(inputs / "frames.parquet"),
+        "status": "value_predictions_pending",
+    }
+    (inputs / "manifest.json").write_text(json.dumps(meta))
+    (inputs / "_SUCCESS").write_text(digest(inputs / "manifest.json"))
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    np.save(cache / "features.npy", np.zeros((len(table), 2106), np.float32))
+    proof = {
+        "schema": "recap-experience-features-v2",
+        "experience_manifest_sha256": digest(inputs / "manifest.json"),
+        "checkpoint": PLAN["checkpoint"],
+        "norm_sha256": PLAN["norm_sha256"],
+        "conditioned": False,
+        "prompt_field": "stage_prompt",
+        "feature_sha256": digest(cache / "features.npy"),
+        "backbone_sha256": "a" * 64,
+    }
+
+    def seal():
+        (cache / "manifest.json").write_text(json.dumps(proof))
+        (cache / "_SUCCESS").write_text(digest(cache / "manifest.json"))
+
+    seal()
+    assert load_cache(cache, inputs)[0].shape == (len(table), 2106)
+    proof["prompt_field"] = "task_prompt"
+    seal()
+    with pytest.raises(ValueError, match="provenance"):
+        load_cache(cache, inputs)

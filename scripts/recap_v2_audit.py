@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from openpi.training.dagger_bc import canonical_vectors
@@ -21,6 +22,10 @@ def audit(demo_manifest, local_root, output, experience=None):
     source = json.loads((root / "lineage/source_mapping.json").read_text())["episodes"]
     events = pq.read_table(root / "events/intervention_index.parquet").to_pylist()
     event_keys = {(e["episode_uid"], e["intervention_id"]) for e in events}
+    from openpi.training.recap_experience import recorded_stage_index
+
+    stage_index = recorded_stage_index(root)
+    fill_rows = []
     rows = []
     unmatched = normal_ids = active_ids = 0
     max_length = 0
@@ -65,6 +70,34 @@ def audit(demo_manifest, local_root, output, experience=None):
             else:
                 normal_ids += 1
         unmatched += bad
+        raw_stages = [stage_index[(uid, f)][1] for f in range(len(local))]
+        null = np.array([x is None or x == "" for x in raw_stages])
+        valid = np.flatnonzero(~null)
+        if not len(valid):
+            raise ValueError("No valid recorded stage; review required")
+        frame = np.arange(len(local))
+        stamps = np.asarray(local["source_timestamp_ns"])
+        near = np.zeros(len(local), bool)
+        for event in events:
+            if event["episode_uid"] != uid:
+                continue
+            for boundary in (event["human_start_ns"], event.get("human_end_ns")):
+                if boundary is not None:
+                    near |= np.abs(stamps - boundary) <= 5e9
+        states = np.asarray(local["dagger.control_state"])
+        record = {
+            "episode_uid": uid,
+            "episode_index": i,
+            "episode_frames": len(local),
+            "beginning": int((null & (frame < valid[0])).sum()),
+            "middle": int((null & (frame > valid[0]) & (frame < valid[-1])).sum()),
+            "end": int((null & (frame > valid[-1])).sum()),
+            "HOLD": int((null & (states == 1)).sum()),
+            "RESUMING": int((null & (states == 3)).sum()),
+            "near_human_start_or_end_5s": int((null & near).sum()),
+        }
+        if null.any():
+            fill_rows.append(record)
         full_count += count
         local_count += int(np.any(old, axis=1).sum())
         max_length = max(max_length, len(local))
@@ -121,6 +154,11 @@ def audit(demo_manifest, local_root, output, experience=None):
         writer = csv.DictWriter(f, fieldnames=fields)
         writer.writeheader()
         writer.writerows(rows)
+    with (output / "stage_fill_by_episode.csv").open("w") as f:
+        fields = list(fill_rows[0]) if fill_rows else ["episode_uid", "beginning", "middle", "end"]
+        writer = csv.DictWriter(f, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(fill_rows)
     report = {
         "dagger_episodes": len(rows),
         "dagger_frames": sum(r["frames"] for r in rows),
@@ -141,6 +179,7 @@ def audit(demo_manifest, local_root, output, experience=None):
         "max_retained_episode_steps": max_length,
         "data_modified": False,
         "gpu_used": False,
+        "stage_fill_by_episode": fill_rows,
     }
     dagger_prompts = sorted({t["task"] for t in map(json.loads, (root / "meta/tasks.jsonl").read_text().splitlines())})
     report["dagger_prompts"] = dagger_prompts
@@ -188,6 +227,47 @@ def audit(demo_manifest, local_root, output, experience=None):
                 "new_valid_demo_starts": int((~dagger & np.asarray(table["action_valid"], bool)).sum()),
             }
         )
+        mapped_demo = set(table.filter(pc.equal(table["role"], "demo"))["stage_prompt"].to_pylist())
+        mapped_dagger = set(table.filter(pc.equal(table["role"], "dagger"))["stage_prompt"].to_pylist())
+        report["source_dagger_task_prompts"] = report["dagger_prompts"]
+        report["demo_prompts"] = sorted(mapped_demo)
+        report["dagger_prompts"] = sorted(mapped_dagger)
+        report["prompt_sets_equal"] = mapped_demo == mapped_dagger
+        report["demo_only_prompts"] = sorted(mapped_demo - mapped_dagger)
+        report["dagger_only_prompts"] = sorted(mapped_dagger - mapped_demo)
+        report["stage_filled_frames"] = int(np.asarray(table["stage_filled"], bool).sum())
+        positions = Counter(table.filter(table["stage_filled"])["stage_fill_position"].to_pylist())
+        report["stage_fill_positions"] = {name: positions.get(name, 0) for name in ("beginning", "middle", "end")}
+        report["value_near_takeover_frames"] = int(np.asarray(table["value_near_takeover"], bool).sum())
+        report["percentile_candidate_frames"] = int(
+            (
+                dagger
+                & ~np.asarray(table["is_human"], bool)
+                & ~retry
+                & np.asarray(table["is_policy"], bool)
+                & np.asarray(table["action_valid"], bool)
+                & ~np.asarray(table["stage_filled"], bool)
+            ).sum()
+        )
+        from openpi.training.recap_crossfit import episode_folds
+        from openpi.training.recap_crossfit import split_fold
+
+        labels = episode_folds(table, 0)
+        report["crossfit"] = [
+            {
+                "fold": f,
+                "train_frames": int(a.sum()),
+                "inner_validation_frames": int(b.sum()),
+                "outer_test_frames": int(c.sum()),
+                "train_episodes": len(set(np.asarray(table["episode_uid"])[a])),
+                "inner_validation_episodes": len(set(np.asarray(table["episode_uid"])[b])),
+                "outer_test_episodes": len(set(np.asarray(table["episode_uid"])[c])),
+            }
+            for f in range(5)
+            for a, b, c in [split_fold(table, labels, f, 0, meta["config"]["head"]["inner_validation_fraction"])]
+        ]
+        if not report["prompt_sets_equal"]:
+            raise ValueError("Mapped prompt sets must match")
         if report["retry_roll_outside_original_negative"] or report["retry_roll_negative_frames"] > 12600:
             raise ValueError("Retry/Roll negative-window sanity check failed")
     (output / "report.json").write_text(json.dumps(report, indent=2))

@@ -29,7 +29,10 @@ def load_experience(root, expected_sha=None, *, require_conditions=False):
         raise ValueError("Experience frames identity changed")
     if require_conditions and meta["status"] != "conditions_ready":
         raise ValueError("Policy requires published conditions from a trained MC Value")
-    return meta, pq.read_table(root / "frames.parquet")
+    table = pq.read_table(root / "frames.parquet")
+    if "stage_prompt" not in table.column_names or "stage_filled" not in table.column_names:
+        raise ValueError("Rebuild experience with recorded-stage prompts; task_prompt fallback is forbidden")
+    return meta, table
 
 
 def checkpoint_config(plan, *, lora=False):
@@ -52,7 +55,8 @@ def checkpoint_config(plan, *, lora=False):
 @dataclasses.dataclass(frozen=True)
 class AdvantagePrompt:
     def __call__(self, sample):
-        return {**sample, "prompt": advantage_prompt(str(sample["prompt"]), sample.get("recap.condition", 1))}
+        label = None if sample.get("recap.stage_filled", False) else sample.get("recap.condition", 1)
+        return {**sample, "prompt": advantage_prompt(str(sample["prompt"]), label)}
 
 
 def checkpoint_data(plan, model_config):
@@ -203,12 +207,17 @@ class ExperienceDataset:
             available = True
         sample["observation.interaction_available"] = np.asarray(available, bool).reshape(())
         sample["recap.canonical58"] = True
-        sample["prompt"] = self.table["task_prompt"][index].as_py()
+        sample["prompt"] = self.table["stage_prompt"][index].as_py()
+        sample["recap.stage_filled"] = self.table["stage_filled"][index].as_py()
         return sample, ep
 
     def __getitem__(self, index):
         sample, ep = self.raw(index)
-        label = None if self.features_only else self.table["condition"][index].as_py()
+        label = (
+            None
+            if self.features_only or self.table["stage_filled"][index].as_py()
+            else self.table["condition"][index].as_py()
+        )
         sample["recap.condition"] = label
         result = self.pipeline(dict(sample))
         if self.features_only:

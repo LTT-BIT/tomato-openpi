@@ -1,0 +1,964 @@
+{
+  "schema": "recap-v2-stage-crossfit-review-report",
+  "date": "2026-12-10",
+  "reviewed_commit": "d1bc748",
+  "status": "code_and_cpu_checks_complete; real_feature_cache_and_value_fit_not_started",
+  "constraints": {
+    "original_data_modified": false,
+    "dagger_convert_ui_modified": false,
+    "gpu_used": false,
+    "real_vla_feature_extraction_started": false,
+    "formal_value_training_started": false,
+    "formal_policy_training_started": false,
+    "policy_sampling_changed": false
+  },
+  "experience_directory": "/home/mengxiang/workspace/training_runtimes/recap_v2_crossfit_20261210/experience",
+  "prompt": {
+    "source": "read-only Local RECAP value/episode_value_index.parquet: UID+source_frame_index+source_timestamp match",
+    "dagger_stage_prompt_map": {
+      "pickup": "Right hand grasps and lifts the truss to the center",
+      "harvest_1": "Left hand picks tomatoes into left basket while right hand holds truss",
+      "harvest_2": "Left hand picks tomatoes into left basket while right hand holds truss",
+      "adjust_in_hand": "Right hand adjusts tomato truss position and orientation at the center",
+      "return_stem": "Right hand returns the held object to the right plate"
+    },
+    "raw_stage_counts": {
+      "pickup": 66685,
+      "harvest_1": 253915,
+      "harvest_2": 232030,
+      "adjust_in_hand": 39712,
+      "return_stem": 33602,
+      "null": 537
+    },
+    "mapped_prompt_sets_equal": true,
+    "demo_prompts": [
+      "Left hand picks tomatoes into left basket while right hand holds truss",
+      "Right hand adjusts tomato truss position and orientation at the center",
+      "Right hand grasps and lifts the truss to the center",
+      "Right hand returns the held object to the right plate"
+    ],
+    "dagger_prompts": [
+      "Left hand picks tomatoes into left basket while right hand holds truss",
+      "Right hand adjusts tomato truss position and orientation at the center",
+      "Right hand grasps and lifts the truss to the center",
+      "Right hand returns the held object to the right plate"
+    ],
+    "training_and_feature_prompt_field": "stage_prompt",
+    "task_prompt_fallback": false
+  },
+  "stage_fill": {
+    "total": 537,
+    "episodes": 26,
+    "positions": {
+      "beginning": 537,
+      "middle": 0,
+      "end": 0
+    },
+    "HOLD_frames": 514,
+    "RESUMING_frames": 23,
+    "human_frames": 0,
+    "within_5s_of_human_start_frames": 0,
+    "between_distinct_stages_frames": 0,
+    "max_per_episode_frames": 47,
+    "max_fraction_within_episode": 0.012287581699346406,
+    "rule": "Initial -> first recorded valid stage; middle/end -> preceding valid stage; no task_prompt fallback.",
+    "resolved_initial_stage": "pickup",
+    "raw_recorded_stage_preserved": true,
+    "condition": null,
+    "indicator_source": "unconditioned",
+    "excluded_from_percentile": true,
+    "action_and_value_supervision_preserved": true,
+    "review_guards": {
+      "beginning": "first_valid",
+      "middle_end": "previous_valid",
+      "max_frames_per_episode": 150,
+      "max_fraction_per_episode": 0.05,
+      "pause_between_distinct_stages": true
+    },
+    "per_episode": [
+      {
+        "episode_uid": "18a05956d00d5fdc9752120b0633105a",
+        "episode_index": 0,
+        "episode_frames": 4947,
+        "beginning": 20,
+        "middle": 0,
+        "end": 0,
+        "control_state_counts": {
+          "1": 19,
+          "3": 1
+        },
+        "human_frames": 0,
+        "within_5s_of_human_start": 0,
+        "between_distinct_stages": false
+      },
+      {
+        "episode_uid": "583bdaeabf60558a8a1a83010dfb699c",
+        "episode_index": 1,
+        "episode_frames": 9672,
+        "beginning": 20,
+        "middle": 0,
+        "end": 0,
+        "control_state_counts": {
+          "1": 19,
+          "3": 1
+        },
+        "human_frames": 0,
+        "within_5s_of_human_start": 0,
+        "between_distinct_stages": false
+      },
+      {
+        "episode_uid": "2ab5376378544d2d9c954cbccc6749dc",
+        "episode_index": 2,
+        "episode_frames": 3507,
+        "beginning": 18,
+        "middle": 0,
+        "end": 0,
+        "control_state_counts": {
+          "1": 17,
+          "3": 1
+        },
+        "human_frames": 0,
+        "within_5s_of_human_start": 0,
+        "between_distinct_stages": false
+      },
+      {
+        "episode_uid": "ca003ed85d284a4dac9043f439515210",
+        "episode_index": 3,
+        "episode_frames": 5240,
+        "beginning": 20,
+        "middle": 0,
+        "end": 0,
+        "control_state_counts": {
+          "1": 19,
+          "3": 1
+        },
+        "human_frames": 0,
+        "within_5s_of_human_start": 0,
+        "between_distinct_stages": false
+      },
+      {
+        "episode_uid": "e3d5760b080840b5a46208bcd249f2d9",
+        "episode_index": 4,
+        "episode_frames": 3825,
+        "beginning": 47,
+        "middle": 0,
+        "end": 0,
+        "control_state_counts": {
+          "1": 46,
+          "3": 1
+        },
+        "human_frames": 0,
+        "within_5s_of_human_start": 0,
+        "between_distinct_stages": false
+      },
+      {
+        "episode_uid": "dbc7229905f0420889daff67d1966130",
+        "episode_index": 5,
+        "episode_frames": 4799,
+        "beginning": 18,
+        "middle": 0,
+        "end": 0,
+        "control_state_counts": {
+          "1": 17,
+          "3": 1
+        },
+        "human_frames": 0,
+        "within_5s_of_human_start": 0,
+        "between_distinct_stages": false
+      },
+      {
+        "episode_uid": "fce080a1b3034dd7849512602b348f7e",
+        "episode_index": 6,
+        "episode_frames": 5840,
+        "beginning": 19,
+        "middle": 0,
+        "end": 0,
+        "control_state_counts": {
+          "1": 18,
+          "3": 1
+        },
+        "human_frames": 0,
+        "within_5s_of_human_start": 0,
+        "between_distinct_stages": false
+      },
+      {
+        "episode_uid": "0ff180c49d2443ff9b3d5e8d297fc242",
+        "episode_index": 7,
+        "episode_frames": 5020,
+        "beginning": 17,
+        "middle": 0,
+        "end": 0,
+        "control_state_counts": {
+          "1": 16,
+          "3": 1
+        },
+        "human_frames": 0,
+        "within_5s_of_human_start": 0,
+        "between_distinct_stages": false
+      },
+      {
+        "episode_uid": "fd56d84e56a84e57883ad95bc36ff633",
+        "episode_index": 8,
+        "episode_frames": 7224,
+        "beginning": 18,
+        "middle": 0,
+        "end": 0,
+        "control_state_counts": {
+          "1": 17,
+          "3": 1
+        },
+        "human_frames": 0,
+        "within_5s_of_human_start": 0,
+        "between_distinct_stages": false
+      },
+      {
+        "episode_uid": "04766068865c406faa845fc70a0c334d",
+        "episode_index": 9,
+        "episode_frames": 5120,
+        "beginning": 20,
+        "middle": 0,
+        "end": 0,
+        "control_state_counts": {
+          "1": 19,
+          "3": 1
+        },
+        "human_frames": 0,
+        "within_5s_of_human_start": 0,
+        "between_distinct_stages": false
+      },
+      {
+        "episode_uid": "06fb4f070a264f25bebc734be8b96a33",
+        "episode_index": 10,
+        "episode_frames": 2036,
+        "beginning": 17,
+        "middle": 0,
+        "end": 0,
+        "control_state_counts": {
+          "1": 16,
+          "3": 1
+        },
+        "human_frames": 0,
+        "within_5s_of_human_start": 0,
+        "between_distinct_stages": false
+      },
+      {
+        "episode_uid": "7e16bee4d1bc499ba06de484262a3f3c",
+        "episode_index": 11,
+        "episode_frames": 4442,
+        "beginning": 17,
+        "middle": 0,
+        "end": 0,
+        "control_state_counts": {
+          "1": 16,
+          "3": 1
+        },
+        "human_frames": 0,
+        "within_5s_of_human_start": 0,
+        "between_distinct_stages": false
+      },
+      {
+        "episode_uid": "e5eb049141644b15b31b6f1785a6fcbb",
+        "episode_index": 12,
+        "episode_frames": 5413,
+        "beginning": 20,
+        "middle": 0,
+        "end": 0,
+        "control_state_counts": {
+          "1": 19,
+          "3": 1
+        },
+        "human_frames": 0,
+        "within_5s_of_human_start": 0,
+        "between_distinct_stages": false
+      },
+      {
+        "episode_uid": "4206e43195f64c1fb2932bd9b4cf1565",
+        "episode_index": 13,
+        "episode_frames": 3865,
+        "beginning": 17,
+        "middle": 0,
+        "end": 0,
+        "control_state_counts": {
+          "1": 16,
+          "3": 1
+        },
+        "human_frames": 0,
+        "within_5s_of_human_start": 0,
+        "between_distinct_stages": false
+      },
+      {
+        "episode_uid": "0e33013605f34c0db2e9c9a3b4e6c7dc",
+        "episode_index": 14,
+        "episode_frames": 7792,
+        "beginning": 18,
+        "middle": 0,
+        "end": 0,
+        "control_state_counts": {
+          "1": 17,
+          "3": 1
+        },
+        "human_frames": 0,
+        "within_5s_of_human_start": 0,
+        "between_distinct_stages": false
+      },
+      {
+        "episode_uid": "d40358ee44814facb85a31cea06abae4",
+        "episode_index": 15,
+        "episode_frames": 1810,
+        "beginning": 17,
+        "middle": 0,
+        "end": 0,
+        "control_state_counts": {
+          "1": 17
+        },
+        "human_frames": 0,
+        "within_5s_of_human_start": 0,
+        "between_distinct_stages": false
+      },
+      {
+        "episode_uid": "cca1d4c1daa042afa44736a6d907baec",
+        "episode_index": 16,
+        "episode_frames": 2891,
+        "beginning": 18,
+        "middle": 0,
+        "end": 0,
+        "control_state_counts": {
+          "1": 17,
+          "3": 1
+        },
+        "human_frames": 0,
+        "within_5s_of_human_start": 0,
+        "between_distinct_stages": false
+      },
+      {
+        "episode_uid": "b50a781a0c034caf890e02fdad9c2689",
+        "episode_index": 17,
+        "episode_frames": 7012,
+        "beginning": 45,
+        "middle": 0,
+        "end": 0,
+        "control_state_counts": {
+          "1": 44,
+          "3": 1
+        },
+        "human_frames": 0,
+        "within_5s_of_human_start": 0,
+        "between_distinct_stages": false
+      },
+      {
+        "episode_uid": "217c206a334649aab17da74613b16e6e",
+        "episode_index": 18,
+        "episode_frames": 2790,
+        "beginning": 17,
+        "middle": 0,
+        "end": 0,
+        "control_state_counts": {
+          "1": 16,
+          "3": 1
+        },
+        "human_frames": 0,
+        "within_5s_of_human_start": 0,
+        "between_distinct_stages": false
+      },
+      {
+        "episode_uid": "912ed3a920584430a4d6f66b23575c77",
+        "episode_index": 19,
+        "episode_frames": 5118,
+        "beginning": 17,
+        "middle": 0,
+        "end": 0,
+        "control_state_counts": {
+          "1": 17
+        },
+        "human_frames": 0,
+        "within_5s_of_human_start": 0,
+        "between_distinct_stages": false
+      },
+      {
+        "episode_uid": "99e59263542c4ebda81c7441e3f758a6",
+        "episode_index": 20,
+        "episode_frames": 4427,
+        "beginning": 20,
+        "middle": 0,
+        "end": 0,
+        "control_state_counts": {
+          "1": 19,
+          "3": 1
+        },
+        "human_frames": 0,
+        "within_5s_of_human_start": 0,
+        "between_distinct_stages": false
+      },
+      {
+        "episode_uid": "d73529b33e9a495996ca783929ad6ae9",
+        "episode_index": 21,
+        "episode_frames": 4110,
+        "beginning": 19,
+        "middle": 0,
+        "end": 0,
+        "control_state_counts": {
+          "1": 18,
+          "3": 1
+        },
+        "human_frames": 0,
+        "within_5s_of_human_start": 0,
+        "between_distinct_stages": false
+      },
+      {
+        "episode_uid": "56322c39ecb04c1a904a3e5930171acd",
+        "episode_index": 22,
+        "episode_frames": 7080,
+        "beginning": 18,
+        "middle": 0,
+        "end": 0,
+        "control_state_counts": {
+          "1": 17,
+          "3": 1
+        },
+        "human_frames": 0,
+        "within_5s_of_human_start": 0,
+        "between_distinct_stages": false
+      },
+      {
+        "episode_uid": "5701655d5d214bb18443b89b78e1f2ca",
+        "episode_index": 23,
+        "episode_frames": 6863,
+        "beginning": 19,
+        "middle": 0,
+        "end": 0,
+        "control_state_counts": {
+          "1": 18,
+          "3": 1
+        },
+        "human_frames": 0,
+        "within_5s_of_human_start": 0,
+        "between_distinct_stages": false
+      },
+      {
+        "episode_uid": "c662806f83d2483fb9108aafa5bf1b82",
+        "episode_index": 24,
+        "episode_frames": 2771,
+        "beginning": 16,
+        "middle": 0,
+        "end": 0,
+        "control_state_counts": {
+          "1": 16
+        },
+        "human_frames": 0,
+        "within_5s_of_human_start": 0,
+        "between_distinct_stages": false
+      },
+      {
+        "episode_uid": "f61108575fab4578a862d8a863767093",
+        "episode_index": 25,
+        "episode_frames": 4194,
+        "beginning": 25,
+        "middle": 0,
+        "end": 0,
+        "control_state_counts": {
+          "1": 24,
+          "3": 1
+        },
+        "human_frames": 0,
+        "within_5s_of_human_start": 0,
+        "between_distinct_stages": false
+      }
+    ],
+    "per_episode_csv": ".cache/recap/crossfit-v2-20261210/audit-delivery/stage_fill_by_episode.csv"
+  },
+  "capture_prompt_spot_check": {
+    "effective_policy_event_sample": {
+      "scope": "bounded event sample; not complete historical RPC payload audit",
+      "rows": [
+        {
+          "archive": "/data/data-demo/real/tomato/data/mcap/sharpa/full-block-more/dagger/20261204/A/episode224",
+          "event": "policy_applied",
+          "stage": "pickup",
+          "prompt": "Right hand grasps and lifts the truss to the center",
+          "source_timestamp_ns": 1796369126302791946,
+          "matches_mapping": true
+        },
+        {
+          "archive": "/data/data-demo/real/tomato/data/mcap/sharpa/full-block-more/dagger/20261204/A/episode224",
+          "event": "policy_applied",
+          "stage": "harvest_1",
+          "prompt": "Left hand picks tomatoes into left basket while right hand holds truss",
+          "source_timestamp_ns": 1796369137168715573,
+          "matches_mapping": true
+        },
+        {
+          "archive": "/data/data-demo/real/tomato/data/mcap/sharpa/full-block-more/dagger/20261204/A/episode224",
+          "event": "policy_applied",
+          "stage": "adjust_in_hand",
+          "prompt": "Right hand adjusts tomato truss position and orientation at the center",
+          "source_timestamp_ns": 1796369218476041358,
+          "matches_mapping": true
+        },
+        {
+          "archive": "/data/data-demo/real/tomato/data/mcap/sharpa/full-block-more/dagger/20261204/A/episode224",
+          "event": "policy_applied",
+          "stage": "harvest_2",
+          "prompt": "Left hand picks tomatoes into left basket while right hand holds truss",
+          "source_timestamp_ns": 1796369222575025588,
+          "matches_mapping": true
+        },
+        {
+          "archive": "/data/data-demo/real/tomato/data/mcap/sharpa/full-block-more/dagger/20261204/A/episode224",
+          "event": "policy_applied",
+          "stage": "return_stem",
+          "prompt": "Right hand returns the held object to the right plate",
+          "source_timestamp_ns": 1796369301876233253,
+          "matches_mapping": true
+        }
+      ],
+      "sampled_null_stage_requests": 0,
+      "all_nonnull_samples_match": true,
+      "read_only": true
+    },
+    "requested_event_sample": [
+      {
+        "event": "policy_requested",
+        "stage": null,
+        "prompt": null,
+        "source_timestamp_ns": 1795602683615180919,
+        "mode": "RESUMING",
+        "phase": "instant"
+      },
+      {
+        "event": "policy_requested",
+        "stage": "pickup",
+        "prompt": "Right hand grasps and lifts the truss to the center",
+        "source_timestamp_ns": 1795602706048148357,
+        "mode": "RESUMING",
+        "phase": "instant"
+      },
+      {
+        "event": "policy_requested",
+        "stage": "harvest_1",
+        "prompt": "Left hand picks tomatoes into left basket while right hand holds truss",
+        "source_timestamp_ns": 1795602755282252692,
+        "mode": "RESUMING",
+        "phase": "instant"
+      },
+      {
+        "event": "policy_requested",
+        "stage": "adjust_in_hand",
+        "prompt": "Right hand adjusts tomato truss position and orientation at the center",
+        "source_timestamp_ns": 1795602766514775400,
+        "mode": "RESUMING",
+        "phase": "instant"
+      },
+      {
+        "event": "policy_requested",
+        "stage": "harvest_2",
+        "prompt": "Left hand picks tomatoes into left basket while right hand holds truss",
+        "source_timestamp_ns": 1795602828915544041,
+        "mode": "RESUMING",
+        "phase": "instant"
+      }
+    ],
+    "nonnull_request_samples_match": true,
+    "conclusion": "Five recorded effective policy stages and four nonempty policy_requested events use the demo stage instructions, not the exported whole-task prompt. One initial HOLD/RESUMING request record has null stage/prompt and is not counted as an effective model request. This is an event spot-check, not a complete historical HTTP/RPC payload audit."
+  },
+  "crossfit": {
+    "head_structure": "same scalar 2106 -> 256 -> 1, five episode folds; no body-part outputs or deployed ensemble",
+    "outer_assignment": "deterministic episode split stratified by demo/DAgger role, 5 folds",
+    "inner_validation": "20% of remaining episodes per role, disjoint from training and outer test",
+    "checkpoint_selection": "uniform inner-validation Huber loss only; outer data never selects checkpoint",
+    "early_stop_patience": 5,
+    "early_stop_min_delta": 1e-06,
+    "max_epochs_safety_cap": 100,
+    "fixed_10_epochs": false,
+    "prediction_method": "episode_5fold_crossfit: one OOF prediction per frame, from its outer-fold head",
+    "shared_feature_cache": true,
+    "fold_data": [
+      {
+        "fold": 0,
+        "train_frames": 774979,
+        "inner_validation_frames": 210682,
+        "outer_test_frames": 250842,
+        "train_episodes": 222,
+        "inner_validation_episodes": 57,
+        "outer_test_episodes": 70
+      },
+      {
+        "fold": 1,
+        "train_frames": 766115,
+        "inner_validation_frames": 219593,
+        "outer_test_frames": 250795,
+        "train_episodes": 222,
+        "inner_validation_episodes": 57,
+        "outer_test_episodes": 70
+      },
+      {
+        "fold": 2,
+        "train_frames": 786137,
+        "inner_validation_frames": 199071,
+        "outer_test_frames": 251295,
+        "train_episodes": 222,
+        "inner_validation_episodes": 57,
+        "outer_test_episodes": 70
+      },
+      {
+        "fold": 3,
+        "train_frames": 786378,
+        "inner_validation_frames": 209093,
+        "outer_test_frames": 241032,
+        "train_episodes": 222,
+        "inner_validation_episodes": 57,
+        "outer_test_episodes": 70
+      },
+      {
+        "fold": 4,
+        "train_frames": 794064,
+        "inner_validation_frames": 199900,
+        "outer_test_frames": 242539,
+        "train_episodes": 223,
+        "inner_validation_episodes": 57,
+        "outer_test_episodes": 69
+      }
+    ],
+    "resume": "New output directory; per-fold epoch optimizer/state, best checkpoint, patience count and deterministic pool shuffle restored."
+  },
+  "value_sampling": {
+    "near_definition": "is_human OR (is_policy and human_start-5e9 <= source_timestamp_ns < human_start) for any takeover in same episode",
+    "near_retained_frames": 202162,
+    "batch_size": 256,
+    "near_per_batch": 64,
+    "other_train_per_batch": 192,
+    "both_pools_training_only": true,
+    "uniform_inner_outer_evaluation": true,
+    "target_unchanged": "MC G_t=sum reward to successful episode end, gamma=1; no bootstrap",
+    "loss_unchanged": "Huber delta1; no importance weights",
+    "policy_sampling": "all retained frames uniformly; unchanged",
+    "source_invariants": {
+      "episode_uid": true,
+      "source_frame_index": true,
+      "reward": true,
+      "return_target": true,
+      "takeover_count": true,
+      "action_valid": true
+    },
+    "policy_valid_action_starts": 1206330
+  },
+  "value_error_report": {
+    "real_metrics_available": false,
+    "reason": "Mapped-prompt real VLA features have not been extracted; no formal five-fold Value training has been run.",
+    "per_fold_real_metrics": [
+      {
+        "fold": 0,
+        "global": null,
+        "near_takeover": null
+      },
+      {
+        "fold": 1,
+        "global": null,
+        "near_takeover": null
+      },
+      {
+        "fold": 2,
+        "global": null,
+        "near_takeover": null
+      },
+      {
+        "fold": 3,
+        "global": null,
+        "near_takeover": null
+      },
+      {
+        "fold": 4,
+        "global": null,
+        "near_takeover": null
+      }
+    ],
+    "pooled_oof_real_metrics": {
+      "global": null,
+      "near_takeover": null
+    },
+    "generated_after_fit": [
+      "per-fold train/inner/outer counts, best epoch, stop reason and selected checkpoint hash",
+      "each outer fold and pooled OOF global/near MAE and RMSE",
+      "same-episode [(V(t+50)-V(t))-(G(t+50)-G(t))] population standard deviation",
+      "ratios and below-threshold indicators for 0.0052 and 0.0155"
+    ],
+    "near_pair_rule": "Both endpoints must belong to near_takeover pool",
+    "fit_outputs": [
+      "fold-0/report.json through fold-4/report.json",
+      "validation.json",
+      "predictions.parquet including prediction_fold",
+      "predictions.json including mutually disjoint episode plans"
+    ],
+    "analysis_command": "python -m scripts.recap_v2 analyze --inputs <experience> --predictions <fit/predictions.parquet> --output <new directory>",
+    "publish_rejects_in_sample_or_leaky_scores": true
+  },
+  "verification": {
+    "cpu_unit_and_integration_tests_passed": 37,
+    "log": ".cache/recap/crossfit-v2-20261210/tests-final.log",
+    "CPU_synthetic_crossfit_tests": "20 synthetic episodes; five heads; forced inner-validation plateau stops at epoch2 and selects epoch1; interrupted epoch resume matches continuous predictions; outer episode leakage rejected; global/near paired residuals computed.",
+    "real_source_cpu_smoke": {
+      "cpu_only": true,
+      "formal_training_started": false,
+      "actual_vla_features_extracted": false,
+      "prefix_stub": "zeros; head contract smoke only, not a valid feature cache",
+      "actual_lerobot_samples": [
+        {
+          "episode_uid": "demo:c5cccd88dc63830c:0",
+          "role": "demo",
+          "frame": 10,
+          "image_shapes": {
+            "base_0_rgb": [
+              224,
+              224,
+              3
+            ],
+            "left_wrist_0_rgb": [
+              224,
+              224,
+              3
+            ],
+            "right_wrist_0_rgb": [
+              224,
+              224,
+              3
+            ],
+            "interaction_0_rgb": [
+              224,
+              224,
+              3
+            ]
+          },
+          "norm_sha256": "a623ccc815822fe086d66e8c2ce6f65d0f948189bb28ca49fb875506e95f5386"
+        },
+        {
+          "episode_uid": "demo:c5cccd88dc63830c:1",
+          "role": "demo",
+          "frame": 10,
+          "image_shapes": {
+            "base_0_rgb": [
+              224,
+              224,
+              3
+            ],
+            "left_wrist_0_rgb": [
+              224,
+              224,
+              3
+            ],
+            "right_wrist_0_rgb": [
+              224,
+              224,
+              3
+            ],
+            "interaction_0_rgb": [
+              224,
+              224,
+              3
+            ]
+          },
+          "norm_sha256": "a623ccc815822fe086d66e8c2ce6f65d0f948189bb28ca49fb875506e95f5386"
+        },
+        {
+          "episode_uid": "18a05956d00d5fdc9752120b0633105a",
+          "role": "dagger",
+          "frame": 30,
+          "image_shapes": {
+            "base_0_rgb": [
+              224,
+              224,
+              3
+            ],
+            "left_wrist_0_rgb": [
+              224,
+              224,
+              3
+            ],
+            "right_wrist_0_rgb": [
+              224,
+              224,
+              3
+            ],
+            "interaction_0_rgb": [
+              224,
+              224,
+              3
+            ]
+          },
+          "norm_sha256": "a623ccc815822fe086d66e8c2ce6f65d0f948189bb28ca49fb875506e95f5386"
+        },
+        {
+          "episode_uid": "583bdaeabf60558a8a1a83010dfb699c",
+          "role": "dagger",
+          "frame": 30,
+          "image_shapes": {
+            "base_0_rgb": [
+              224,
+              224,
+              3
+            ],
+            "left_wrist_0_rgb": [
+              224,
+              224,
+              3
+            ],
+            "right_wrist_0_rgb": [
+              224,
+              224,
+              3
+            ],
+            "interaction_0_rgb": [
+              224,
+              224,
+              3
+            ]
+          },
+          "norm_sha256": "a623ccc815822fe086d66e8c2ce6f65d0f948189bb28ca49fb875506e95f5386"
+        }
+      ],
+      "in_memory_condition_contract_tests": [
+        {
+          "synthetic_condition": null,
+          "samples": 4,
+          "action_supervision_preserved": true,
+          "stage_only_tokens_available": true
+        },
+        {
+          "synthetic_condition": 0,
+          "samples": 4,
+          "action_supervision_preserved": true,
+          "stage_only_tokens_available": true
+        },
+        {
+          "synthetic_condition": 1,
+          "samples": 4,
+          "action_supervision_preserved": true,
+          "stage_only_tokens_available": true
+        }
+      ],
+      "head_forward_backward_save_resume": true,
+      "loss": 0.2645040452480316
+    },
+    "ruff": "passed",
+    "git_diff_check": "passed",
+    "GPU_forward_or_throughput_tested": false
+  },
+  "resources_next_step": {
+    "matrix_rows": 1236503,
+    "feature_dim": 2106,
+    "float32_bytes": 10416301272,
+    "heads_share_one_cache": true,
+    "recommended_storage_bytes": 25000000000,
+    "old_task_prompt_cache_acceptable": false,
+    "GPU_benchmark": "not started; consider later on one idle server29 GPU only after resource report/approval",
+    "head_fit_can_run_on_local_CPU": "sealed mapped-stage feature cache and MC table sufficient; no remote backbone/videos required"
+  },
+  "audit": {
+    "dagger_episodes": 140,
+    "dagger_frames": 626481,
+    "new_valid_dagger_starts": 596308,
+    "old_local_mask_rows": 150172,
+    "mask_mismatches": [],
+    "active_intervention_frames": 167871,
+    "unmatched_active_intervention_frames": 0,
+    "no_active_intervention_frames": 458610,
+    "event_reasons": {
+      "F02_retry": 201,
+      "F04_other": 55,
+      "F01_early": 128,
+      "F03_roll": 9
+    },
+    "demo_episodes": 209,
+    "demo_frames": 610022,
+    "demo_fps": [
+      30
+    ],
+    "demo_stage_errors": [],
+    "demo_prompts": [
+      "Left hand picks tomatoes into left basket while right hand holds truss",
+      "Right hand adjusts tomato truss position and orientation at the center",
+      "Right hand grasps and lifts the truss to the center",
+      "Right hand returns the held object to the right plate"
+    ],
+    "max_retained_episode_steps": 9672,
+    "data_modified": false,
+    "gpu_used": false,
+    "dagger_prompts": [
+      "Left hand picks tomatoes into left basket while right hand holds truss",
+      "Right hand adjusts tomato truss position and orientation at the center",
+      "Right hand grasps and lifts the truss to the center",
+      "Right hand returns the held object to the right plate"
+    ],
+    "prompt_sets_equal": true,
+    "demo_only_prompts": [],
+    "dagger_only_prompts": [],
+    "total_episodes": 349,
+    "total_frames": 1236503,
+    "participating_loss_frames": 1206330,
+    "original_local_negative_frames": 19962,
+    "retry_roll_negative_frames": 12438,
+    "retry_roll_outside_original_negative": 0,
+    "early_pre_window_policy_frames": 7524,
+    "percentile_candidate_frames": 444186,
+    "takeover_count_gt1_frames": 0,
+    "placed_takeover_costs": 393,
+    "missing_cost_count": 0,
+    "value_target": "MC gamma=1 to episode end; no bootstrap",
+    "mc_target_finite_frames": 1236503,
+    "new_valid_demo_starts": 610022,
+    "source_dagger_task_prompts": [
+      "Harvest all tomatoes into the left basket and return stem to right plate",
+      "Left hand picks tomatoes into left basket while right hand holds truss"
+    ],
+    "stage_filled_frames": 537,
+    "stage_fill_positions": {
+      "beginning": 537
+    },
+    "value_near_takeover_frames": 202162,
+    "crossfit": [
+      {
+        "fold": 0,
+        "train_frames": 774979,
+        "inner_validation_frames": 210682,
+        "outer_test_frames": 250842,
+        "train_episodes": 222,
+        "inner_validation_episodes": 57,
+        "outer_test_episodes": 70
+      },
+      {
+        "fold": 1,
+        "train_frames": 766115,
+        "inner_validation_frames": 219593,
+        "outer_test_frames": 250795,
+        "train_episodes": 222,
+        "inner_validation_episodes": 57,
+        "outer_test_episodes": 70
+      },
+      {
+        "fold": 2,
+        "train_frames": 786137,
+        "inner_validation_frames": 199071,
+        "outer_test_frames": 251295,
+        "train_episodes": 222,
+        "inner_validation_episodes": 57,
+        "outer_test_episodes": 70
+      },
+      {
+        "fold": 3,
+        "train_frames": 786378,
+        "inner_validation_frames": 209093,
+        "outer_test_frames": 241032,
+        "train_episodes": 222,
+        "inner_validation_episodes": 57,
+        "outer_test_episodes": 70
+      },
+      {
+        "fold": 4,
+        "train_frames": 794064,
+        "inner_validation_frames": 199900,
+        "outer_test_frames": 242539,
+        "train_episodes": 223,
+        "inner_validation_episodes": 57,
+        "outer_test_episodes": 69
+      }
+    ]
+  }
+}

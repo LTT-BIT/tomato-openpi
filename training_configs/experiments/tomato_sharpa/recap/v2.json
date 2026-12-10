@@ -59,8 +59,18 @@
     "batch_size": 256,
     "learning_rate": 0.0001,
     "target": "monte_carlo_gamma1_no_bootstrap",
-    "epochs": 10,
-    "validation": "episode_uid_hash20pct"
+    "crossfit_folds": 5,
+    "inner_validation_fraction": 0.2,
+    "max_epochs": 100,
+    "early_stop_patience": 5,
+    "early_stop_min_delta": 1e-06,
+    "near_takeover_seconds": 5.0,
+    "near_takeover_fraction": 0.25,
+    "near_takeover_clock": "source_timestamp_ns",
+    "error_reference_scales": [
+      0.0052,
+      0.0155
+    ]
   },
   "policy": {
     "batch_size": 32,
@@ -77,5 +87,19 @@
   "source_data_readonly": true,
   "input_version_status": "checkpoint_training_transforms_and_crop_availability_verified_cpu",
   "failure_cost_note": "retained configuration only; unused because all current episodes are successful",
-  "early_pre_window": "advantage"
+  "early_pre_window": "advantage",
+  "dagger_stage_prompt_map": {
+    "pickup": "Right hand grasps and lifts the truss to the center",
+    "harvest_1": "Left hand picks tomatoes into left basket while right hand holds truss",
+    "harvest_2": "Left hand picks tomatoes into left basket while right hand holds truss",
+    "adjust_in_hand": "Right hand adjusts tomato truss position and orientation at the center",
+    "return_stem": "Right hand returns the held object to the right plate"
+  },
+  "stage_fill": {
+    "beginning": "first_valid",
+    "middle_end": "previous_valid",
+    "max_frames_per_episode": 150,
+    "max_fraction_per_episode": 0.05,
+    "pause_between_distinct_stages": true
+  }
 }

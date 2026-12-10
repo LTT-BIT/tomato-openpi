@@ -9,15 +9,16 @@ def analyze(inputs, output, *, predictions=None, seed=None):
     import numpy as np
     import pyarrow.parquet as pq
 
+    from openpi.training.recap_crossfit import episode_folds
+    from openpi.training.recap_crossfit import metric_groups
+    from openpi.training.recap_crossfit import validate_oof
     from openpi.training.recap_experience_policy import load_experience
     from openpi.training.recap_experience_value import new_output
-    from openpi.training.recap_experience_value import value_metrics
-    from openpi.training.recap_head import uid_validation
 
     meta, table = load_experience(inputs, require_conditions=predictions is None)
     out = new_output(output, meta)
+    proof = json.loads(Path(predictions).with_suffix(".json").read_text()) if predictions else {}
     if seed is None:
-        proof = json.loads(Path(predictions).with_suffix(".json").read_text()) if predictions else {}
         seed = proof.get("seed", meta.get("value_split_seed", 0))
     if predictions:
         scores = pq.read_table(predictions)
@@ -27,9 +28,19 @@ def analyze(inputs, output, *, predictions=None, seed=None):
         values = np.asarray(scores["predicted_value"])
     else:
         values = np.asarray(table["predicted_value"])
-    uid = np.asarray(table["episode_uid"])
-    validation = np.array([uid_validation(u, seed=seed) for u in uid])
-    report = {"value_validation": value_metrics(table, values, validation), "seed": seed}
+    labels = episode_folds(table, seed)
+    if predictions:
+        validate_oof(table, scores, proof)
+    elif meta.get("prediction_method") != "episode_5fold_crossfit" or not np.array_equal(
+        np.asarray(table["prediction_fold"]), labels
+    ):
+        raise ValueError("Analysis requires episode OOF values")
+    options = meta["config"]["head"]
+    report = {
+        "pooled_oof": metric_groups(table, values, np.ones(len(table), bool), options, meta["config"]),
+        "folds": {str(f): metric_groups(table, values, labels == f, options, meta["config"]) for f in range(5)},
+        "seed": seed,
+    }
     if not predictions:
         role = np.asarray(table["role"])
         human = np.asarray(table["is_human"], bool)
@@ -78,7 +89,7 @@ def plot_curves(table, values, advantage, meta, out):
 
     uid = np.asarray(table["episode_uid"])
     clock = np.asarray(table["source_timestamp_ns"])
-    prompts = np.asarray(table["task_prompt"])
+    prompts = np.asarray(table["stage_prompt"])
     ids = np.asarray(table["intervention_id"])
     policy = np.asarray(table["is_policy"], bool)
     valid = np.asarray(table["action_valid"], bool)
@@ -241,6 +252,8 @@ def probe(inputs, policy_params, output, indices, *, approved=False, seed=0):
         chunks.append(result["actions"])
         return result
 
+    if any(dataset.table["stage_filled"][i].as_py() for i in indices):
+        raise ValueError("Filled-stage frames are always unconditioned; choose other probe frames")
     observations = [dataset.raw(i)[0] for i in indices]
     noise = jax.random.normal(jax.random.key(seed), (1, 50, 58))
     result = compare_conditions(infer, observations, noise)

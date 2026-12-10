@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from openpi.training.recap import digest
@@ -22,6 +23,58 @@ def advantage_prompt(stage, condition):
     if condition not in (0, 1):
         raise ValueError("Binary Advantage condition required")
     return stage.rstrip() + " Advantage: " + ("positive." if condition else "negative.")
+
+
+def stage_instructions(stages, config):
+    """Preserve raw stage, fill only the authorized state-machine gaps, never task text."""
+    stages = list(stages)
+    valid = [i for i, stage in enumerate(stages) if stage is not None and stage != ""]
+    if not valid:
+        raise ValueError("Episode has no recorded stage; manual review required")
+    filled = np.array([stage is None or stage == "" for stage in stages])
+    limits = config["stage_fill"]
+    if filled.sum() > limits["max_frames_per_episode"] or filled.mean() > limits["max_fraction_per_episode"]:
+        raise ValueError("Concentrated missing stages; pause for manual review")
+    resolved = list(stages)
+    position = np.full(len(stages), "recorded", object)
+    for i in np.flatnonzero(filled):
+        before = [j for j in valid if j < i]
+        after = [j for j in valid if j > i]
+        if not before:
+            resolved[i] = stages[valid[0]]
+            position[i] = "beginning"
+        else:
+            if after and stages[before[-1]] != stages[after[0]] and limits["pause_between_distinct_stages"]:
+                raise ValueError("Missing stage between distinct phases; pause for manual review")
+            resolved[i] = stages[before[-1]]
+            position[i] = "middle" if after else "end"
+    mapping = config["dagger_stage_prompt_map"]
+    unknown = set(resolved) - set(mapping)
+    if unknown:
+        raise ValueError(f"Unmapped recorded stages: {unknown}")
+    return [mapping[stage] for stage in resolved], filled, position.tolist(), resolved
+
+
+def recorded_stage_index(root):
+    """Local numeric parquet omitted stages; use its read-only per-frame value index."""
+    path = Path(root) / "value/episode_value_index.parquet"
+    table = pq.read_table(path, columns=["episode_uid", "source_frame_index", "source_timestamp", "recorded_stage"])
+    result = {}
+    for row in table.to_pylist():
+        key = (row["episode_uid"], row["source_frame_index"])
+        if key in result:
+            raise ValueError("Duplicate recorded-stage frame")
+        result[key] = (row["source_timestamp"], row["recorded_stage"])
+    return result
+
+
+def value_neighborhood(stamps, policy, human, events, seconds):
+    near = np.asarray(human, bool).copy()
+    stamps = np.asarray(stamps, np.int64)
+    for event in events:
+        start = event["human_start_ns"]
+        near |= np.asarray(policy, bool) & (stamps >= start - int(seconds * 1e9)) & (stamps < start)
+    return near
 
 
 def monte_carlo_returns(uids, rewards):
@@ -98,6 +151,8 @@ def conditions(table, values, config):
     )
     if early_mode == "unconditioned":
         candidate_mask &= ~early
+    filled = np.asarray(table["stage_filled"], bool)
+    candidate_mask &= ~filled
     candidates = np.flatnonzero(candidate_mask)
     indicator[candidates] = 0
     source[candidates] = "advantage_percentile"
@@ -108,6 +163,8 @@ def conditions(table, values, config):
     order = np.lexsort((frames[candidates], uid[candidates], -raw[candidates]))
     k = math.ceil(len(candidates) * config["positive_fraction"])
     indicator[candidates[order[:k]]] = 1
+    indicator[filled] = None
+    source[filled] = "unconditioned"
     return raw, indicator, source
 
 
@@ -128,6 +185,7 @@ def build_inputs(config, output):
         raise ValueError("This release requires successful episodes and gamma=1")
     lineage = json.loads((root / "lineage/source_mapping.json").read_text())["episodes"]
     events = pq.read_table(root / "events/intervention_index.parquet").to_pylist()
+    stage_index = recorded_stage_index(root)
     event_lookup = {(e["episode_uid"], e["intervention_id"]): e for e in events}
     episodes = []
     tables = []
@@ -157,6 +215,10 @@ def build_inputs(config, output):
                     prompts = stage_prompts(r, i, n, tasks, data["task_index"], "demo").tolist()
                 except ValueError as e:
                     raise ValueError(f"Missing reviewed demo stages {r}:{i}; no inferred labels") from e
+                raw_stages = [None] * n
+                resolved_stages = [None] * n
+                filled = np.zeros(n, bool)
+                fill_position = ["recorded"] * n
                 mask = np.ones((n, 58), bool)
                 horizon = np.minimum(np.arange(n, 0, -1), config["action_horizon"])[:, None] * np.ones((1, 4), int)
                 human = np.zeros(n, bool)
@@ -168,7 +230,13 @@ def build_inputs(config, output):
                 known = [None] * n
                 episode_events = []
             else:
-                prompts = [tasks[t] for t in data["task_index"]]
+                raw_stages = []
+                for frame, stamp in enumerate(data["source_timestamp_ns"]):
+                    recorded_stamp, stage = stage_index[(uid, frame)]
+                    if recorded_stamp != stamp:
+                        raise ValueError("Recorded-stage/source clock mismatch")
+                    raw_stages.append(stage)
+                prompts, filled, fill_position, resolved_stages = stage_instructions(raw_stages, config)
                 mask = np.asarray(data["source_recap.action_mask"], bool)
                 horizon = np.asarray(data["source_recap.max_horizon"], int)
                 full = lineage[uid]
@@ -228,7 +296,18 @@ def build_inputs(config, output):
                         "source_frame_index": np.arange(n, dtype=np.int64),
                         "source_timestamp_ns": data["source_timestamp_ns"],
                         "role": [role] * n,
-                        "task_prompt": prompts,
+                        "stage_prompt": prompts,
+                        "recorded_stage": raw_stages,
+                        "resolved_recorded_stage": resolved_stages,
+                        "stage_filled": filled,
+                        "stage_fill_position": fill_position,
+                        "value_near_takeover": value_neighborhood(
+                            data["source_timestamp_ns"],
+                            policy,
+                            human,
+                            episode_events,
+                            config["head"]["near_takeover_seconds"],
+                        ),
                         "is_human": human,
                         "is_policy": policy,
                         "intervention_id": ids,
@@ -261,6 +340,10 @@ def build_inputs(config, output):
         raise ValueError("Frozen 349-episode coverage differs")
     if len({e["episode_uid"] for e in episodes}) != len(episodes):
         raise ValueError("Duplicate source episode UID")
+    demo_prompts = set(frames.filter(pc.equal(frames["role"], "demo"))["stage_prompt"].to_pylist())
+    dagger_prompts = set(frames.filter(pc.equal(frames["role"], "dagger"))["stage_prompt"].to_pylist())
+    if demo_prompts != dagger_prompts:
+        raise ValueError("Mapped demo/DAgger prompt sets differ")
     if missing_costs:
         raise ValueError("Takeover cost could not be placed: " + json.dumps(missing_costs))
     uid = np.asarray(frames["episode_uid"])
@@ -299,6 +382,7 @@ def build_inputs(config, output):
         "missing_cost_events": missing_costs,
         "demo_manifest_sha256": digest(config["demo_manifest"]),
         "events_sha256": digest(root / "events/intervention_index.parquet"),
+        "recorded_stage_index_sha256": digest(root / "value/episode_value_index.parquet"),
         "gpu_used": False,
         "formal_training_started": False,
     }
@@ -341,6 +425,9 @@ def publish_conditions(inputs, values_path, output, *, early_pre_window=None):
 
     if keys(table) != keys(scores):
         raise ValueError("Value frame identities differ")
+    from openpi.training.recap_crossfit import validate_oof
+
+    validate_oof(table, scores, proof)
     values = np.asarray(scores["predicted_value"], float)
     raw, indicator, source = conditions(table, values, config)
     for name, array in [
@@ -357,6 +444,7 @@ def publish_conditions(inputs, values_path, output, *, early_pre_window=None):
                 type=pa.int8() if name == "condition" else None,
             ),
         )
+    table = table.append_column("prediction_fold", scores["prediction_fold"])
     output.mkdir(parents=True)
     pq.write_table(table, output / "frames.parquet", compression="zstd")
     manifest = {
@@ -367,6 +455,8 @@ def publish_conditions(inputs, values_path, output, *, early_pre_window=None):
         "values_sha256": digest(values_path),
         "value_split_seed": proof.get("seed", 0),
         "backbone_sha256": proof["backbone_sha256"],
+        "prediction_method": proof["prediction_method"],
+        "fold_plan": proof["fold_plan"],
         "frames_sha256": digest(output / "frames.parquet"),
     }
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2))

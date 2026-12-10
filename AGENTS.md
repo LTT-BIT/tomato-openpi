@@ -1,5 +1,7 @@
 # 本仓库开发约定
 
+- 2026-12-10 d1bc748审阅后的最新修正：DAgger只能按每帧recorded_stage映射到示范阶段指令，禁止task_prompt回退；空阶段开头取首个有效阶段、中尾取前一阶段，标记stage_filled并始终无条件、排除百分位，动作及Value监督保留。集中缺失或跨不同阶段的空段暂停复核。Value改为episode级5折交叉拟合，每帧只能使用未训练过该episode的Head；外折不参与早停，折内另划验证episode，按验证Huber早停。训练batch约25%为human或human_start前5秒的策略帧，其他75%，不改变MC目标。评估按自然分布报告每折/合并的全局和接管附近MAE/RMSE、50帧成对残差std及0.0052/0.0155比值。五个Head均为同一个标量结构，不是身体部位模型或部署融合模型。策略保持全帧均匀采样；只做CPU验证，29单卡提取实测待之后另行安排。
+
 - 2026-12-10 RECAP v2 最新要求覆盖下述旧 BCE/TD/known 门控规则：349 条、30Hz、原始数据只读；单个冻结 VLA 特征+state 的整体标量 Value Head，直接回归 gamma=1 的 episode MC 回报，无 BCE、无 bootstrap 刷新。N=50 仅用于 Advantage。策略监督只由 source_recap.action_mask 与 max_horizon 决定；示范/人工强制正，Retry/Roll 已有负窗口强制负；百分位只在 is_policy & action_valid 的剩余帧内排序，其余始终无条件。Early 默认 advantage，可选 unconditioned。checkpoint/data/crop/delta_v3/norm 复用 in_hand204_b_crop 的全量微调 15000；新 LoRA 适配器显式确定性初始化且初始增量为零，任何基础参数缺失或形状不符直接失败。仅 CPU smoke，不正式训练；GPU 验证只允许先报告后在29空闲单卡执行。所有派生结果写新版本目录。验证后中文提交推送 franka-sharpa-recap，不合并。
 
 - 2026-12-09用户授权修复Return覆盖并提交推送，不启动正式训练。当前使用只读派生n-step TD：连续有效段内最多50步，在最后已观测有效状态bootstrap，真实终点才归零；同一整体标量Head的冻结预测向量每100步刷新，分类输出层进入Value阶段归零，保留质量隐藏特征。TD覆盖607752帧、负反馈19939/19962、正反馈129986/130210；旧MC列仅审计。正式Value训练效果、Advantage和策略容量仍需验收，原始数据/既有缓存只读。本地输入包仍未准备，不自动开训。

@@ -1,29 +1,21 @@
 """Single-head MC Huber fitting and post-Value diagnostics for v2."""
 
 import json
-import math
-import os
 from pathlib import Path
 
 from flax import serialization
 import flax.nnx as nnx
 import jax
-import jax.numpy as jnp
 import numpy as np
 import optax
-import pyarrow as pa
-import pyarrow.parquet as pq
 
 from openpi.models.recap_value import ScalarValueHead
 from openpi.models.recap_value import encode_observation
-from openpi.models.recap_value import train_step
 from openpi.training.recap import digest
 from openpi.training.recap_experience_policy import ExperienceDataset
 from openpi.training.recap_experience_policy import checkpoint_config
 from openpi.training.recap_experience_policy import checkpoint_data
 from openpi.training.recap_experience_policy import load_experience
-from openpi.training.recap_head import predict_head
-from openpi.training.recap_head import uid_validation
 
 
 def new_output(output, meta):
@@ -90,6 +82,8 @@ def extract(inputs, output, *, batch_size=8, approved=False):
         "checkpoint": plan["checkpoint"],
         "norm_sha256": plan["norm_sha256"],
         "conditioned": False,
+        "prompt_field": "stage_prompt",
+        "dagger_prompt_source": "recorded_stage mapping with explicit stage_filled audit",
         "feature_sha256": digest(output / "features.npy"),
         "preprocessing": "checkpoint in_hand204_b_crop + named canonical source aliases",
         "episode_uids": sorted(set(table["episode_uid"].to_pylist())),
@@ -110,6 +104,7 @@ def load_cache(cache, inputs):
         or c["checkpoint"] != meta["config"]["checkpoint"]
         or c["norm_sha256"] != meta["config"]["norm_sha256"]
         or c["conditioned"]
+        or c.get("prompt_field") != "stage_prompt"
         or digest(cache / "features.npy") != c["feature_sha256"]
     ):
         raise ValueError("Feature cache provenance differs")
@@ -155,98 +150,9 @@ def fit(cache, inputs, output, *, seed=0, resume=None, approved=False, device="c
         raise ValueError("CPU fitting requires JAX_PLATFORMS=cpu; GPU use requires explicit approval")
     x, meta, table, c = load_cache(cache, inputs)
     output = new_output(output, meta)
-    options = meta["config"]["head"]
-    if options["target"] != "monte_carlo_gamma1_no_bootstrap" or options["quality_pretraining"]:
-        raise ValueError("MC-only head required")
-    uid = np.asarray(table["episode_uid"])
-    validation = np.array([uid_validation(u, seed=seed) for u in uid])
-    train = np.flatnonzero(~validation)
-    if not len(train) or not validation.any():
-        raise ValueError("UID-disjoint training and validation required")
-    targets = np.asarray(table["return_target"], np.float32)
-    if not np.isfinite(targets).all():
-        raise ValueError("Complete finite MC returns required")
-    epochs, batch = options["epochs"], options["batch_size"]
-    run = {
-        "objective": "MC-gamma1-Huber",
-        "backbone_sha256": c["backbone_sha256"],
-        "seed": seed,
-        "feature_manifest_sha256": digest(Path(cache) / "manifest.json"),
-        "experience_manifest_sha256": digest(Path(inputs) / "manifest.json"),
-        "options": options,
-        "train_frames": len(train),
-        "validation_frames": int(validation.sum()),
-        "steps": epochs * math.ceil(len(train) / batch),
-        "epochs": epochs,
-        "train_uids": sorted(set(uid[train])),
-        "validation_uids": sorted(set(uid[validation])),
-    }
-    (output / "config.json").write_text(json.dumps(run, indent=2))
-    head, optimizer = create_head(options, seed)
-    first = 0
-    if resume:
-        if json.loads(Path(resume, "config.json").read_text()) != run:
-            raise ValueError("Resume configuration/cache/split differs")
-        state = restore_state(resume, head, optimizer)
-        first = state["completed_epochs"]
-    update = nnx.jit(
-        lambda h, o, a, b: train_step(
-            h, o, a, b, jnp.ones(len(a), bool), objective="return", huber_delta=options["delta"]
-        )
-    )
-    step = first * math.ceil(len(train) / batch)
-    import wandb
+    from openpi.training.recap_crossfit import fit_crossfit
 
-    with wandb.init(
-        project="franka-sharpa-recap-v2",
-        mode=os.environ.get("WANDB_MODE", "offline"),
-        config=run,
-        dir=str(output),
-    ) as tracking:
-        with (output / "metrics.jsonl").open("w") as log:
-            for epoch in range(first, epochs):
-                order = np.random.default_rng(np.random.SeedSequence([seed, epoch])).permutation(train)
-                for start in range(0, len(order), batch):
-                    ids = order[start : start + batch]
-                    loss = update(head, optimizer, jnp.asarray(x[ids]), jnp.asarray(targets[ids]))
-                    step += 1
-                checkpoint = output / f"epoch-{epoch + 1:03d}"
-                checkpoint.mkdir()
-                save_state(checkpoint, head, optimizer, {"completed_epochs": epoch + 1, "step": step})
-                (checkpoint / "config.json").write_text(json.dumps(run, indent=2))
-                log.write(json.dumps({"epoch": epoch + 1, "step": step, "last_batch_loss": float(loss)}) + "\n")
-                log.flush()
-                tracking.log({"epoch": epoch + 1, "last_batch_loss": float(loss)}, step=step)
-        save_state(output, head, optimizer, {"completed_epochs": epochs, "step": step})
-        predicted = predict_head(head, x)
-        scores = pa.table(
-            {
-                "episode_uid": table["episode_uid"],
-                "source_frame_index": table["source_frame_index"],
-                "predicted_value": predicted,
-            }
-        )
-        pq.write_table(scores, output / "predictions.parquet")
-        (output / "predictions.json").write_text(
-            json.dumps(
-                {
-                    "experience_manifest_sha256": run["experience_manifest_sha256"],
-                    "checkpoint_sha256": digest(output / "checkpoint.msgpack"),
-                    "predictions_sha256": digest(output / "predictions.parquet"),
-                    "objective": "MC-gamma1-Huber",
-                    "seed": seed,
-                    "backbone_sha256": c["backbone_sha256"],
-                    "diagnostic_only": False,
-                },
-                indent=2,
-            )
-        )
-        metrics = value_metrics(
-            table, predicted, validation, n=meta["config"]["n_steps"], denom=meta["config"]["task_max_steps"]
-        )
-        tracking.summary.update(metrics)
-        (output / "validation.json").write_text(json.dumps(metrics, indent=2))
-        return run
+    return fit_crossfit(x, meta, table, c, cache, inputs, output, seed, resume)
 
 
 def value_metrics(table, predictions, validation, *, n=50, denom=9672):
