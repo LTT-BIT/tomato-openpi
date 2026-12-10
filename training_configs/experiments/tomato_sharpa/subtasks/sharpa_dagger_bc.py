@@ -62,6 +62,7 @@ def build_config(manifest=None, expected_sha256=None):
         config,
         name="pi05_sharpa_demo_dagger_bc_delta_v1",
         exp_name=record["experiment"],
+        checkpoint_base_dir=str(common.sharpa_checkpoint_root()),
         model=model,
         freeze_filter=model.get_freeze_filter(),
         data=data,

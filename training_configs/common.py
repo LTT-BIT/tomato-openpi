@@ -30,6 +30,23 @@ def repository_root() -> Path:
     return Path(__file__).resolve().parents[1]
 
 
+def sharpa_checkpoint_root() -> Path:
+    """Keep Sharpa weights in the owner's stable home project, including frozen runs."""
+    explicit = os.environ.get("PI05_SHARPA_CHECKPOINT_ROOT")
+    primary = Path.home() / "workspace/code/tomato-openpi-sharpa"
+    root = (
+        Path(explicit).expanduser()
+        if explicit
+        else (primary if primary.is_dir() else repository_root()) / "checkpoints"
+    )
+    if not root.is_absolute():
+        raise ValueError("Sharpa checkpoint root must be an absolute path")
+    root = root.resolve()
+    if root.is_relative_to(Path("/mnt/data/train_platform/runs")):
+        raise ValueError("Sharpa weights belong in the home project checkpoints; set PI05_SHARPA_CHECKPOINT_ROOT")
+    return root
+
+
 def configure_environment() -> None:
     """Set checkout-local paths before training dependencies are imported."""
     repository = repository_root()

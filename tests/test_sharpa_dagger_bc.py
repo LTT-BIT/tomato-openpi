@@ -160,6 +160,7 @@ def mixture(tmp_path, monkeypatch):
         lerobot_dataset, "encode_video_frames", functools.partial(lerobot_dataset.encode_video_frames, vcodec="h264")
     )
     monkeypatch.setattr(common, "repository_root", lambda: tmp_path)
+    monkeypatch.setenv("PI05_SHARPA_CHECKPOINT_ROOT", str(tmp_path / "checkpoints"))
     monkeypatch.setattr(cfg.ModelTransformFactory, "__call__", lambda *args: transforms.Group(inputs=[tokenize]))
     demo = package(tmp_path / "demo", "demo")
     bc = package(tmp_path / "bc", "bc", episodes=2)
@@ -736,3 +737,26 @@ def test_complete_intervention_rejects_bad_source_maps(mixture, bad):
     checksums(root)
     with pytest.raises(ValueError, match="BC"):
         BcDataset(config.data.create(config.assets_dirs, config.model), 50, verify=True)
+
+
+@pytest.mark.parametrize("mode", ["home", "explicit", "frozen_without_home", "forbidden_override"])
+def test_bc_checkpoint_root_stays_in_home_project(tmp_path, monkeypatch, mode):
+    owner = tmp_path / "owner"
+    primary = owner / "workspace/code/tomato-openpi-sharpa"
+    frozen = Path("/mnt/data/train_platform/runs/example/code")
+    monkeypatch.setattr(Path, "home", lambda: owner)
+    monkeypatch.setattr(common, "repository_root", lambda: frozen)
+    monkeypatch.delenv("PI05_SHARPA_CHECKPOINT_ROOT", raising=False)
+    if mode == "home":
+        primary.mkdir(parents=True)
+        assert common.sharpa_checkpoint_root() == primary / "checkpoints"
+    elif mode == "explicit":
+        target = owner / "checkpoints"
+        monkeypatch.setenv("PI05_SHARPA_CHECKPOINT_ROOT", str(target))
+        assert common.sharpa_checkpoint_root() == target
+    else:
+        if mode == "forbidden_override":
+            primary.mkdir(parents=True)
+            monkeypatch.setenv("PI05_SHARPA_CHECKPOINT_ROOT", str(frozen / "checkpoints"))
+        with pytest.raises(ValueError, match="home project"):
+            common.sharpa_checkpoint_root()
