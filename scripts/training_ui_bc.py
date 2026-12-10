@@ -9,6 +9,8 @@ import json
 import math
 from pathlib import Path
 
+from openpi.training.bc_finetune import DEFAULT_METHOD
+from openpi.training.bc_finetune import METHODS
 from scripts import training_ui_config as editor
 from training_configs import common
 
@@ -26,6 +28,8 @@ def validate_request(request):
     values = request["values"]
     editor.identifier(values["exp_name"], "实验名称")
     options = request["bc"]
+    if options.get("training_method", DEFAULT_METHOD) not in METHODS:
+        raise ValueError("未知的 DAgger 训练方式")
     for role in ("demo", "bc"):
         roots = options[role]
         if not isinstance(roots, list) or not roots or any(not isinstance(p, str) or not p.strip() for p in roots):
@@ -53,10 +57,14 @@ def validate_request(request):
     source = editor.source_config(BASELINE)
     tuning = {key: values[key] for key in TUNING if key in values}
     checked = editor.apply_overrides(source, {**editor.config_values(source), **tuning, "exp_name": values["exp_name"]})
-    return replace(checked, name=CONFIG_NAME)
+    return replace(checked, name=CONFIG_NAME, checkpoint_base_dir=str(common.sharpa_checkpoint_root()))
 
 
 def prepare_run(directory):
+    from openpi.training.bc_finetune import apply_method
+    from openpi.training.bc_finetune import configure
+    from openpi.training.bc_finetune import inspect_expert
+    from openpi.training.bc_finetune import is_base
     from openpi.training.dagger_bc import VERSION
     from openpi.training.dagger_bc import digest
     from openpi.training.dagger_bc import expand_bc_roots
@@ -127,8 +135,20 @@ def prepare_run(directory):
             )
         source_module = ".".join(source_path.relative_to(root).with_suffix("").parts)
         config = editor.source_config(source_module)
+        method = options.get("training_method", DEFAULT_METHOD)
+        params_path = request["values"]["weight_path"]
+        audit_path, audit_sha = "", ""
+        if not is_base(params_path):
+            print("核对已有专家 checkpoint、原 LoRA 与归一化…", flush=True)
+            expert = inspect_expert(params_path, apply_method(config, method))
+            params_path = expert["params_path"]
+            audit_path = str(cache / f"expert_{fingerprint(expert)}.json")
+            if not Path(audit_path).exists():
+                publish_new_text(Path(audit_path), json.dumps(expert, indent=2))
+            audit_sha = digest(audit_path)
+        config = configure(config, method, params_path, audit_path, audit_sha)
         values = editor.config_values(config)
-        values.update({k: request["values"][k] for k in TUNING if k in request["values"]})
+        values.update({k: request["values"][k] for k in TUNING if k in request["values"] and k != "weight_path"})
         values["exp_name"] = request["values"]["exp_name"]
         for group in values["sampling_groups"]:
             group["weight"] = options[f"{group['name']}_weight"]
@@ -145,9 +165,11 @@ def prepare_run(directory):
         norm = Path(config.data.assets.assets_dir) / config.data.assets.asset_id
         preflight(config, require_norm=False)
         if not norm.exists():
-            print("计算当前数据版本的联合归一化统计…", flush=True)
+            print(
+                "保留专家 checkpoint 原归一化统计…" if audit_path else "计算当前数据版本的联合归一化统计…", flush=True
+            )
             config.data.compute_normalization(config, batch_size=request.get("stats_batch_size", 512))
-            statistics = "已重新计算"
+            statistics = "已保留专家原统计" if audit_path else "已重新计算"
         else:
             statistics = "已验证，可复用"
         audit = preflight(config)
@@ -164,6 +186,8 @@ def prepare_run(directory):
             "reused_inputs": reused,
             "norm_dir": str(norm),
             "statistics": statistics,
+            "training_method": method,
+            "initialization": audit_path or "pi05_base",
             "data": audit,
         }
         atomic_json(directory / "bc_result.json", result)

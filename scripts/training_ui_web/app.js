@@ -115,6 +115,8 @@ function renderProtocol(){
   const prompt=selectable?(global?protocol.global_prompt:protocol.stage_prompt):protocol.prompt;
   $('protocol').replaceChildren(node('div',`${cameraCount} 路 RGB · ${protocol.action_dim} 维动作 · 模型 ${protocol.model_action_dim} 维 · ${protocol.action_hz} Hz · 来源监督 ${protocol.actions}`),node('div',(global?'全局 Prompt：':'英文 prompt 示例：')+prompt));
   if(protocol.bc_sources?.length){
+    const method={fullft:'VLM＋动作专家全参',vlm_lora_expert_full:'VLM LoRA＋动作专家全量',dual_lora:'VLM＋动作专家双 LoRA'}[protocol.bc_training_method||'fullft'];
+    $('protocol').append(node('p','训练方式：'+method+(protocol.bc_initialization?'；加载已有专家权重，保留原归一化。':'')));
     $('protocol').append(node('div','BC 混训 · 固定 30Hz · 在采样策略中调整 demo / bc 权重，默认 7:3，5:5 为对照；比例按有效起点采样，不按包数。'));
     for(const source of protocol.bc_sources){
       const detail=source.role==='bc'?` · 原因 ${(source.reasons||[]).join(' / ')||'旧版'} · 接管 ${source.corrections??'未登记'} · 指令来源 ${(source.prompt_sources||[]).join(' / ')||'旧版控制上下文'}`:'';
@@ -307,6 +309,7 @@ function request(){
   for(const [key,{input,type}] of fields){let value=input.value.trim();if(type==='int'||type==='float')value=value===''?NaN:Number(value);if(type==='optional-int')value=value===''?null:Number(value);if(type==='lines')value=value.split('\n').map(v=>v.trim()).filter(Boolean);if(type==='ints')value=parseIds(value);if(typeof value==='number'&&!Number.isFinite(value))throw Error(key+' 请输入有效数值');if(key==='owner')owner=value;else if(key==='stats_batch_size')statsBatch=value;else values[key]=value;}
   const roots=datasetPaths(values.dataset_root);values.dataset_root=roots[0]||'';if(roots.length>1)values.dataset_roots=roots;
   values.paper_trial=paperTrial;
+  if(initial)for(const key of ['bc_training_method','bc_initialization','bc_initialization_sha256'])if(key in initial)values[key]=initial[key];
   if(initial&&'prompt_mode' in initial){
     values.prompt_mode=$('prompt-mode').value;
     values.video_views=Number($('video-views').value);
@@ -327,7 +330,7 @@ function syncBcMode(){
   if(!fields.has('rtc_max_delay'))return;
   if(bcMode){
     $('training-input-options').classList.add('hidden');$('paper-fields').classList.add('hidden');
-    $('protocol').replaceChildren(node('p',`${$('bc-views').value} 路 RGB · 58 维动作 · 30 Hz · 双臂 Delta、双手 Absolute`),node('p','普通 π0.5 全参 · RTC=0 · 每批固定配比；英文指令来自示范标注和 BC 成品。'),node('p','联合统计按当前样本自动准备；数据变化后保留旧实验并创建新版本。'));
+    $('protocol').replaceChildren(node('p',`${$('bc-views').value} 路 RGB · 58 维动作 · 30 Hz · 双臂 Delta、双手 Absolute`),node('p',`${$('bc-training-method').selectedOptions[0].textContent} · RTC=0 · 每批固定配比；英文指令来自示范标注和 BC 成品。`),node('p','从 pi05_base 开始会准备联合统计；选择已有专家 checkpoint 时保留原统计，并重新绑定当前样本。'));
     for(const [key,value] of [['rtc_max_delay',0],['action_semantics','delta']]){fields.get(key).input.value=value;fields.get(key).input.disabled=true;}
   }
 }
@@ -340,11 +343,11 @@ async function chooseBcMode(){
 }
 function bcRequest(){
   const result=request();
-  for(const key of ['dataset_root','dataset_roots','repo_id','dataset_version','sources','assets_dir','asset_id','sampling_mode','sampling_groups'])delete result.values[key];
+  for(const key of ['dataset_root','dataset_roots','repo_id','dataset_version','sources','assets_dir','asset_id','sampling_mode','sampling_groups','bc_training_method','bc_initialization','bc_initialization_sha256'])delete result.values[key];
   delete result.baseline;delete result.source_sha256;
   const count=$('bc-demo-count').value.trim();
   result.values.rtc_max_delay=0;result.values.paper_trial='none';
-  result.bc={demo:datasetPaths($('bc-demo-roots').value),bc:datasetPaths($('bc-bc-roots').value),video_views:Number($('bc-views').value),expected_demo_episodes:count===''?null:Number(count),demo_weight:Number($('bc-demo-weight').value),bc_weight:Number($('bc-bc-weight').value)};
+  result.bc={training_method:$('bc-training-method').value,demo:datasetPaths($('bc-demo-roots').value),bc:datasetPaths($('bc-bc-roots').value),video_views:Number($('bc-views').value),expected_demo_episodes:count===''?null:Number(count),demo_weight:Number($('bc-demo-weight').value),bc_weight:Number($('bc-bc-weight').value)};
   return result;
 }
 async function submitBc(prepareOnly){
@@ -403,7 +406,7 @@ async function showPreview(check){
 async function openBrowser(input){browseTarget=input;try{await browse(input.value.includes('://')?'':input.value.split('\n').filter(Boolean).at(-1));}catch{await browse('');}$('browser').showModal();}
 async function browse(path){browseState=await api('/api/browse?path='+encodeURIComponent(path));$('browse-path').value=browseState.path;$('browse-list').replaceChildren();for(const entry of browseState.entries){const button=node('button','▸ '+entry.name);button.addEventListener('click',()=>perform(()=>browse(entry.path)));$('browse-list').append(button);}if(browseState.truncated)$('browse-list').append(node('p','仅显示前 500 个目录，请直接输入路径'));}
 $('preview').addEventListener('click',()=>perform(()=>showPreview(false),$('preview')));
-$('bc-views').addEventListener('change',syncBcMode);
+for(const id of ['bc-views','bc-training-method'])$(id).addEventListener('change',syncBcMode);
 $('bc-training').addEventListener('click',()=>perform(chooseBcMode,$('bc-training')));
 $('bc-prepare').addEventListener('click',()=>perform(()=>submitBc(true),$('bc-prepare')));
 for(const role of ['demo','bc'])$('bc-browse-'+role).addEventListener('click',()=>perform(()=>openBrowser($('bc-'+role+'-roots'))));

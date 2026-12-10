@@ -6,7 +6,7 @@ UI默认手中调整流程，可选择数据版本、整体／数据指令、三
 
 使用和数据增量流程见 [Sharpa训练说明](training_configs/experiments/tomato_sharpa/README.md)。旧数量命名配置退出日常菜单，继续供历史任务复现；原始数据、统计和checkpoint不删除。
 
-示范＋DAgger BC混训固定30Hz，支持处理端main的新版按原因封包成品与多包冻结，使用独立的掩码读取器、逐维有效动作统计及冻结数据清单，使用流程见[BC混训说明](training_configs/experiments/tomato_sharpa/README.md#209条示范dagger-bc掩码训练入口)。普通混合采样入口不能替代DAgger监督适配。 UI 新增“示范＋DAgger BC 混训”：选择两类目录后可直接生成配置与统计（不训练），或自动准备通过后训练；每次检查样本内容，相同数据复用已验证统计，数据变化时生成新版本。
+示范＋DAgger BC混训固定30Hz，支持处理端main的新版按原因封包成品与多包冻结，使用独立的掩码读取器、逐维有效动作统计及冻结数据清单，使用流程见[BC混训说明](training_configs/experiments/tomato_sharpa/README.md#209条示范dagger-bc掩码训练入口)。普通混合采样入口不能替代DAgger监督适配。 UI 新增“示范＋DAgger BC 混训”：选择两类目录后可直接生成配置与统计（不训练），或自动准备通过后训练；每次检查样本内容，相同数据复用已验证统计，数据变化时生成新版本。 支持全参、VLM LoRA＋动作专家全量（UI默认）、双 LoRA；继续加训复用右侧 params 路径，核对完整专家 checkpoint 和原统计，不静默切换归一化或丢弃旧 LoRA。
 
 当前整理只在本机进行；27四路训练和29三路对照继续使用原冻结代码。三路任务已按2026-11-21授权从27等待队列迁到29，原队列取消以避免重复启动。待训练结束后再同步，不向运行中的共享checkout推送文件。
 

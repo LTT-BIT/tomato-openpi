@@ -632,6 +632,8 @@ class BcView(cfg.DataConfig):
     global_prompt: str | None = None
     bc_asset_dir: str = ""
     bc_metadata_sha256: str = ""
+    bc_initialization: str = ""
+    bc_initialization_sha256: str = ""
 
     def save_extra_assets(self, destination):
         directory = Path(self.bc_asset_dir)
@@ -640,12 +642,18 @@ class BcView(cfg.DataConfig):
         if read(directory / "norm_metadata.json")["norm_sha256"] != digest(Path(destination) / "norm_stats.json"):
             raise ValueError("BC checkpoint statistics mismatch")
         shutil.copyfile(directory / "norm_metadata.json", Path(destination) / "bc_norm_metadata.json")
+        if self.bc_initialization:
+            if digest(self.bc_initialization) != self.bc_initialization_sha256:
+                raise ValueError("专家初始化记录在训练期间改变")
+            shutil.copyfile(self.bc_initialization, Path(destination) / "bc_initialization.json")
 
 
 @dataclass(frozen=True)
 class BcDataConfig(cfg.LeRobotFr3SharpaDataConfig):
     expected_demo_episodes: int = 209
     manifest_sha256: str = ""
+    initialization: str = ""
+    initialization_sha256: str = ""
 
     def create_vector_transforms(self, model_config):
         mapping = {
@@ -676,7 +684,13 @@ class BcDataConfig(cfg.LeRobotFr3SharpaDataConfig):
         base = super().create(assets_dirs, model_config)
         directory = Path(self.assets.assets_dir or assets_dirs) / self.assets.asset_id
         path = directory / "norm_metadata.json"
-        return replace(base, bc_asset_dir=str(directory), bc_metadata_sha256=digest(path) if path.exists() else "")
+        return replace(
+            base,
+            bc_asset_dir=str(directory),
+            bc_metadata_sha256=digest(path) if path.exists() else "",
+            bc_initialization=self.initialization,
+            bc_initialization_sha256=self.initialization_sha256,
+        )
 
     def contract(self, config):
         return {
@@ -687,15 +701,31 @@ class BcDataConfig(cfg.LeRobotFr3SharpaDataConfig):
             "video_views": self.base_config.video_views,
             "global_prompt": self.base_config.global_prompt,
             "adapter_sha256": digest(__file__),
+            **({"expert_norm_sha256": self.expert_initialization()["norm_sha256"]} if self.initialization else {}),
             "sources": [
                 {"role": role, "files": inventory(Path(spec.root))}
                 for spec, role in zip(self.lerobot_datasets, self.base_config.source_roles, strict=True)
             ],
         }
 
+    def expert_initialization(self):
+        from openpi.training.bc_finetune import validate_audit
+
+        return validate_audit(self.initialization, self.initialization_sha256)
+
     def preflight(self, config, *, require_norm=True):
         if config.model.rtc_max_delay or type(config.model).__name__ != "Pi0Config":
             raise ValueError("BC v1 supports native Pi0.5 with RTC=0")
+        if self.initialization:
+            from openpi.training.bc_finetune import ExpertBCWeightLoader
+
+            loader = config.weight_loader
+            if (
+                not isinstance(loader, ExpertBCWeightLoader)
+                or loader.audit_path != self.initialization
+                or loader.audit_sha256 != self.initialization_sha256
+            ):
+                raise ValueError("专家权重加载器与归一化初始化记录不一致")
         data = self.create(config.assets_dirs, config.model)
         source = BcDataset(data, config.model.action_horizon, verify=True)
         demos = sum(row["episodes"] for row in source.report if row["role"] == "demo")
@@ -722,10 +752,42 @@ class BcDataConfig(cfg.LeRobotFr3SharpaDataConfig):
                 if np.asarray(getattr(stats, field)).shape != (58,) or not np.isfinite(getattr(stats, field)).all():
                     raise ValueError("Invalid BC canonical58 normalization")
         result.update(norm_provenance="verified", norm_stats_path=str(directory / "norm_stats.json"))
+        if self.initialization:
+            audit = self.expert_initialization()
+            if digest(directory / "norm_stats.json") != audit["norm_sha256"]:
+                raise ValueError("继续加训必须保留专家权重的原归一化, 不能静默重算")
+            result["expert_initialization"] = {
+                k: audit[k]
+                for k in (
+                    "params_path",
+                    "norm_path",
+                    "norm_sha256",
+                    "source_lora_merged",
+                    "normalization",
+                    "optimizer",
+                    "global_step",
+                )
+            }
 
     def compute_normalization(self, config, *, batch_size=512):
         if batch_size <= 0:
             raise ValueError("Positive statistics batch size required")
+        if self.initialization:
+            audit = self.expert_initialization()
+            source = Path(audit["norm_path"])
+            if digest(source) != audit["norm_sha256"]:
+                raise ValueError("专家归一化已改变")
+            output = Path(self.assets.assets_dir or config.assets_dirs) / self.assets.asset_id
+            with new_artifact_directory(output) as staging:
+                shutil.copyfile(source, staging / "norm_stats.json")
+                metadata = {
+                    "contract": self.contract(config),
+                    "norm_sha256": audit["norm_sha256"],
+                    "statistics_weighting": "preserve expert checkpoint statistics; no recomputation",
+                    "expert_initialization": self.initialization_sha256,
+                }
+                (staging / "norm_metadata.json").write_text(json.dumps(metadata, indent=2))
+            return metadata
         source = BcDataset(self.create(config.assets_dirs, config.model), config.model.action_horizon, verify=True)
         stats = {"state": normalize.RunningStats(), "actions": [normalize.RunningStats() for _ in ORDER]}
         counts = np.zeros(58, dtype=np.int64)

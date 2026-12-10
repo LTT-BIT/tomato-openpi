@@ -306,6 +306,7 @@ def locked_fields(config, trial, *, inputs_changed=False):
             "action_horizon",
             "action_semantics",
             "rtc_max_delay",
+            *(["assets_dir", "asset_id", "weight_path"] if config.data.initialization else []),
         ]
     if metadata.get("task_profile") and (
         metadata.get("dataset_manifest") or metadata.get("task_profile") != "single_pick"
@@ -379,6 +380,12 @@ def config_values(config) -> dict:
             dataset_manifest_sha256=config.policy_metadata.get("dataset_manifest_sha256"),
         )
     values.update(input_values(config))
+    if getattr(config.data.base_config, "dagger_bc", False):
+        values.update(
+            bc_training_method=config.policy_metadata.get("bc_training_method", "fullft"),
+            bc_initialization=config.data.initialization,
+            bc_initialization_sha256=config.data.initialization_sha256,
+        )
     return values
 
 
@@ -444,6 +451,8 @@ def defaults(module: str, *, dataset_manifest=None) -> dict:
             "training_episodes": config.policy_metadata.get("training_episodes"),
             "training_frames": config.policy_metadata.get("training_frames"),
             "bc_sources": config.policy_metadata.get("bc_sources", []),
+            "bc_training_method": config.policy_metadata.get("bc_training_method"),
+            "bc_initialization": config.policy_metadata.get("bc_initialization"),
             "prompt_profile": config.policy_metadata.get("prompt_profile"),
         },
     }
@@ -466,6 +475,9 @@ def apply_overrides(config, values: dict):
             expected_sha256=values.get("dataset_manifest_sha256"),
         )
     allowed = set(TRAIN_INTS + LR_FIELDS + OPT_FIELDS + TEXT_FIELDS + SCHEDULE_FIELDS) | {
+        "bc_training_method",
+        "bc_initialization",
+        "bc_initialization_sha256",
         "action_horizon",
         "rtc_max_delay",
         "action_semantics",
@@ -492,6 +504,16 @@ def apply_overrides(config, values: dict):
     if missing := required - set(values):
         raise ValueError(f"缺少参数: {sorted(missing)}")
     if getattr(config.data.base_config, "dagger_bc", False):
+        if "bc_training_method" in values:
+            from openpi.training.bc_finetune import configure
+
+            config = configure(
+                config,
+                values["bc_training_method"],
+                values["weight_path"],
+                values.get("bc_initialization", ""),
+                values.get("bc_initialization_sha256", ""),
+            )
         original = config_values(config)
         frozen = ("dataset_root", "repo_id", "dataset_version", "sources", "action_horizon", "action_semantics")
         if any(values.get(key, original[key]) != original[key] for key in frozen):

@@ -10,16 +10,18 @@
 <section><div class="section-title"><span class="step">01</span><h2>选择配置</h2><button id="tomato-training" type="button" class="text-button hidden">返回手中调整流程</button><button id="refresh-configs" class="text-button">刷新配置</button></div><h3>采摘流程</h3><div id="baseline-list" class="baseline-list"></div><button id="bc-training" class="baseline" type="button">示范＋DAgger BC 混训</button><h3>本地个人配置</h3><div id="personal-list" class="baseline-list"></div><div id="protocol" class="protocol"></div></section>
 <section><div class="section-title"><span class="step">02</span><h2>数据与个人配置</h2><span class="hint">路径均指训练服务器</span></div><div class="fields" id="identity-fields"></div><div id="ordinary-data"><div class="fields" id="data-fields"></div><div id="dataset-release-options" class="hidden"><label>数据版本清单路径<input id="dataset-release-path" placeholder="训练服务器上的数据版本 JSON 路径"></label><button id="load-dataset-release" type="button" class="text-button">载入数据版本</button><p class="help">新增数据发布为新版本后，在这里载入。同一采摘流程继续使用同一个入口。</p></div><button id="discover-datasets" class="text-button" type="button">识别目录内的数据集</button><p class="help">可浏览并添加多个目录，或每行输入一个。选择父目录后点击识别，再勾选实际数据集；full 与 subtasks 可能重复，默认只选 full。</p><div id="dataset-candidates"></div><button id="apply-datasets" class="text-button hidden" type="button">应用选中数据集</button><button id="new-stats" class="text-button" type="button">使用本次实验独立的统计目录</button><p class="help">已有统计会核对数据绑定；不匹配时会停止，不覆盖原统计。新数据可使用独立统计目录。</p></div>
 <div id="bc-data" class="hidden">
-  <p class="help">选择已审核示范与已封存的 30Hz DAgger BC 成品。每次准备或启动都会检查样本内容；有变化时自动生成新数据版本和统计。</p>
+  <p class="help">选择已审核示范与已封存的 30Hz DAgger BC 成品。每次准备或启动都会检查样本内容并冻结新版本；统计按初始化权重进行兼容性校验。</p>
   <div class="fields">
     <label class="full">示范数据目录（每行一个 LeRobot 根目录）<div class="path-input"><textarea id="bc-demo-roots" placeholder="/path/to/reviewed_demo"></textarea><button id="bc-browse-demo" type="button">浏览添加</button></div></label>
     <label class="full">DAgger BC 目录（每行一个根目录或封存包交付目录）<div class="path-input"><textarea id="bc-bc-roots" placeholder="/path/to/BC"></textarea><button id="bc-browse-bc" type="button">浏览添加</button></div></label>
+    <label>训练方式<select id="bc-training-method"><option value="vlm_lora_expert_full" selected>VLM LoRA＋动作专家全量（默认）</option><option value="fullft">VLM＋动作专家全参</option><option value="dual_lora">VLM＋动作专家双 LoRA</option></select></label>
     <label>视频输入<select id="bc-views"><option value="3">三路 RGB</option><option value="4" selected>四路 RGB＋ROI</option></select></label>
     <label>预期示范条数（空白自动统计）<input id="bc-demo-count" type="number" min="1" placeholder="自动统计"></label>
     <label>示范采样权重<input id="bc-demo-weight" type="number" min="0" step="any" value="7"></label>
     <label>DAgger 采样权重<input id="bc-bc-weight" type="number" min="0" step="any" value="3"></label>
   </div>
-  <p class="help">双臂 Delta、双手 Absolute，普通 π0.5 全参、RTC=0。采样按每批固定配比，分组 Loss 权重均为 1。只改比例或训练参数可复用校验通过的联合统计。</p>
+  <p class="help">双臂 Delta、双手 Absolute，RTC=0。两种 LoRA 方式均冻结视觉编码器，投影层仍可训练；VLM rank16，动作专家 LoRA rank32。采样按每批固定配比，分组 Loss 权重均为 1。</p>
+<p class="help">从已有专家权重继续加训：在右侧“基础权重 params 路径”选择完整 checkpoint 的 step/params（也可选择 step 目录）。系统自动核对原训练配置、动作协议、模型视角和配套统计，保留原归一化，合并已有 LoRA 后建立本阶段的新适配器。缺少原配置／统计或协议不兼容时停止。继续加训使用新实验名、全新优化器和 step=0；旧实验的中断恢复仍用任务记录中的续训。</p>
 </div></section>
 <section><div class="section-title"><span class="step">03</span><h2>训练参数</h2><button id="reset" class="text-button">恢复来源参数</button></div><p class="help">下方显示来源配置的参数。修改过的字段会标记颜色；本体维度和模型结构沿用来源配置。</p><div class="fields" id="train-fields"></div>
 <div class="fields training-input-options hidden" id="training-input-options">
