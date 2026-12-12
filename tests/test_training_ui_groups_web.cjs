@@ -17,7 +17,7 @@ class Element {
   querySelectorAll(tag) { return this.children.flatMap(el=>[...((el.tag===tag||(tag==='input:checked'&&el.tag==='input'&&el.checked))?[el]:[]),...el.querySelectorAll(tag)]); }
 }
 function setup() {
-  const elements=new Map(['groups','groups-result','sampling-mode','dataset-candidates','apply-datasets','wandb-mode','auto-norm','allow-busy'].map(id=>[id,new Element('div')]));
+  const elements=new Map(['groups','groups-result','sampling-mode','dataset-candidates','apply-datasets','wandb-mode','auto-norm'].map(id=>[id,new Element('div')]));
   elements.get('sampling-mode').value='weighted_replacement';
   for(const value of ['weighted_replacement','stratified_batch_shuffle','stratified_batch_replacement'])elements.get('sampling-mode').append(Object.assign(new Element('option'),{value}));
   const context=vm.createContext({URLSearchParams,Event:class {},location:{hash:''},document:{
@@ -276,4 +276,15 @@ for(const prepareOnly of [true,false])test('BC submission chooses explicit prepa
   assert.equal(context.calls[0][0],prepareOnly?'/api/bc/prepare':'/api/bc/start');
   assert.equal(context.calls[1][1],'prepared-job');
   assert.equal(run("jobStatus({status:'completed',prepare_only:true})"),'准备完成');
+});
+
+test('waiting jobs show the blocker and allow cancellation',async()=>{
+  const {run,context,elements}=setup();
+  const jobs=new Element('div');elements.set('jobs',jobs);
+  context.queue=[{id:'test',exp_name:'demo',status:'waiting_gpu',stage:'仍在使用的 GPU 3'}];
+  run("api=async()=>queue");
+  await run("refreshJobs()");
+  const [button,cancel]=jobs.children[0].children;
+  assert.match(button.children.at(-1).textContent,/排队等卡.*GPU 3/);
+  assert.equal(cancel.textContent,'取消排队');
 });

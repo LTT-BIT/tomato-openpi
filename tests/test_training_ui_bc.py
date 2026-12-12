@@ -143,7 +143,21 @@ def test_explicit_start_prepares_and_checks_statistics_before_training(preparati
     from scripts import training_environment
 
     preparation["gpus"] = ["test-gpu"]
-    monkeypatch.setattr(ui, "validate_devices", lambda *_a, **_k: None)
+    preparation["values"]["fsdp_devices"] = 1
+    monkeypatch.setattr(
+        ui,
+        "gpu_inventory",
+        lambda: {"gpus": [{"uuid": "test-gpu", "used_mb": 50000, "utilization": 100}], "error": None},
+    )
+    observations = iter(["busy", None, None, "busy", None, None, None])
+
+    def probe(selected):
+        assert selected == ["test-gpu"]
+        assert stages[-1] == "核对数据与统计"
+        return next(observations)
+
+    monkeypatch.setattr(ui, "gpu_blocker", probe)
+    monkeypatch.setattr(ui.time, "sleep", lambda _: None)
     monkeypatch.setattr(ui, "launch_worker", lambda state: state)
     monkeypatch.setattr(ui, "job_config", lambda state: editor.source_config(state["module"]))
     monkeypatch.setattr(
@@ -167,6 +181,8 @@ def test_explicit_start_prepares_and_checks_statistics_before_training(preparati
             assert current["data"]["norm_provenance"] == "verified"
             if label == "训练中":
                 assert command[-2:] == ["--wandb-mode", "offline"]
+                assert not list(observations)
+                assert _env["PI05_UI_QUEUE_JOB"] == state["id"]
         stages.append(label)
 
     monkeypatch.setattr(ui, "run_stage", run_stage)
@@ -219,7 +235,9 @@ def test_reason_filter_uses_episode_provenance_and_rejects_mixed_or_unknown(tmp_
         (root / "meta").mkdir(parents=True)
         (root / "processing").mkdir()
         (root / "meta/info.json").write_text(json.dumps({"output_profile": dagger_bc.ALIGNED_PROFILE}))
-        (root / "meta/episodes.jsonl").write_text("\n".join(json.dumps({"episode_index": i}) for i in range(len(reasons))))
+        (root / "meta/episodes.jsonl").write_text(
+            "\n".join(json.dumps({"episode_index": i}) for i in range(len(reasons)))
+        )
         for i, reason in enumerate(reasons):
             (root / f"processing/episode_{i:06d}.json").write_text(json.dumps({"reason_code": reason}))
         roots.append(root)

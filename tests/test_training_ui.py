@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -231,10 +232,13 @@ def test_launch_saves_personal_file_without_mutating_baseline(workspace, fake_la
     assert state["module"].endswith("template.alice.alice_test_ui")
     assert hashlib.sha256(source).hexdigest() == state["config_sha256"]
     assert state["wandb_mode"] == "offline"
-    with pytest.raises(ValueError, match="预留"):
-        ui.start_job({**workspace, "values": {**workspace["values"], "exp_name": "another"}})
-    with pytest.raises(ValueError, match="正在使用"):
-        ui.start_job({**workspace, "gpus": ["GPU-test1"]})
+    second = ui.start_job({**workspace, "values": {**workspace["values"], "exp_name": "another"}})
+    assert ui.earlier_job(second) == state["exp_name"]
+    assert ui.earlier_job(state) is None
+    separate = ui.start_job(
+        {**workspace, "values": {**workspace["values"], "exp_name": "separate"}, "gpus": ["GPU-test1"]}
+    )
+    assert ui.earlier_job(separate) is None
     with pytest.raises(ValueError, match="同一实验已有任务"):
         ui.start_job({**workspace, "gpus": ["GPU-test1"], "allow_busy": True})
     state["status"] = "completed"
@@ -280,7 +284,7 @@ def test_gpu_validation(workspace, monkeypatch):
             ui.validate_devices(selected, config)
     with pytest.raises(ValueError, match="整除"):
         ui.validate_devices(["GPU-test0"], replace(config, fsdp_devices=2))
-    ui.validate_devices(["GPU-test0", "GPU-test1"], config, allow_busy=True)
+    ui.validate_devices(["GPU-test0", "GPU-test1"], config)
     monkeypatch.setattr(ui, "gpu_inventory", lambda: {"gpus": [], "error": "nvidia-smi missing"})
     with pytest.raises(ValueError, match="nvidia-smi missing"):
         ui.validate_devices(["GPU-test0"], config)
@@ -327,6 +331,7 @@ def test_worker_sequences_cpu_preparation_and_gpu_training(workspace, fake_launc
     config, _ = ui.build_request(workspace)
     state = ui.start_job(workspace)
     monkeypatch.setattr(run_training, "load_experiment", lambda module: config)
+    monkeypatch.setattr(ui, "wait_for_gpus", lambda *_: None)
     calls = []
     monkeypatch.setattr(
         ui, "run_stage", lambda directory, state, label, command, env: calls.append((label, command, env))
@@ -487,8 +492,8 @@ def test_living_training_child_keeps_gpu_reserved_after_supervisor_exit(workspac
     state.update(worker_start="dead-supervisor", child_pid=os.getpid(), child_start=ui.process_identity(os.getpid()))
     ui.atomic_json(ui.job_directory(state["id"]) / "state.json", state)
     assert ui.read_job(state["id"])["status"] == "orphaned"
-    with pytest.raises(ValueError, match="预留"):
-        ui.validate_devices(["GPU-test0"], editor.baseline_config(BASE))
+    second = ui.start_job({**workspace, "values": {**workspace["values"], "exp_name": "another"}})
+    assert ui.earlier_job(second) == state["exp_name"]
 
 
 def test_reuse_records_each_run_without_new_personal_file(workspace, fake_launch):
@@ -551,6 +556,7 @@ def test_run_override_matches_all_stages_and_resume(workspace, fake_launch, monk
     config = ui.job_config(state)
     assert config.exp_name == "run_override"
     assert config.policy_metadata["dataset_root"] == config.data.lerobot_datasets[0].root == "/tmp/relocated"
+    monkeypatch.setattr(ui, "wait_for_gpus", lambda *_: None)
     calls = []
     monkeypatch.setattr(ui, "run_stage", lambda directory, state, label, command, env: calls.append(command))
     ui.worker(state["id"])
@@ -676,3 +682,75 @@ def test_stratified_sampling_modes_and_group_loss_weight_round_trip(mode):
     values["sampling_groups"][0]["unknown_key"] = 1
     with pytest.raises(ValueError, match="不支持的采样分组字段"):
         editor.apply_overrides(base, values)
+
+
+def test_gpu_blocker_checks_every_selected_card_and_fails_closed(workspace, monkeypatch):
+    inventory = ui.gpu_inventory()
+    monkeypatch.setattr(ui, "gpu_inventory", lambda: inventory)
+    result = subprocess.CompletedProcess([], 0, "GPU-test1, 345\n")
+    monkeypatch.setattr(ui.subprocess, "run", lambda *_a, **_kw: result)
+    selected = ["GPU-test0", "GPU-test1"]
+    assert ui.gpu_blocker(["GPU-test0"]) is None
+    assert ui.gpu_blocker(selected)
+    second = inventory["gpus"][1]
+    second.update(used_mb=0, utilization=0)
+    assert "计算进程" in ui.gpu_blocker(selected)
+    result.stdout = ""
+    assert ui.gpu_blocker(selected) is None
+    for key, value in (("used_mb", 1025), ("utilization", 6), ("used_mb", None), ("utilization", None)):
+        second[key] = value
+        assert ui.gpu_blocker(selected)
+        second[key] = 0
+    result.stdout = "not a valid process list"
+    assert ui.gpu_blocker(selected)
+    inventory["gpus"].pop()
+    assert ui.gpu_blocker(selected)
+
+
+def test_cancel_gpu_wait_does_not_launch(workspace, fake_launch, monkeypatch):
+    config, _ = ui.build_request(workspace)
+    monkeypatch.setattr(run_training, "load_experiment", lambda _module: config)
+    state = ui.start_job({**workspace, "gpus": ["GPU-test1"], "allow_busy": True})
+    stages = []
+    monkeypatch.setattr(ui, "run_stage", lambda _d, _s, label, *_args: stages.append(label))
+
+    def stop(_seconds):
+        assert ui.read_job(state["id"])["status"] == "waiting_gpu"
+        ui.stop_job(state["id"])
+
+    monkeypatch.setattr(ui.time, "sleep", stop)
+    ui.worker(state["id"])
+    assert ui.read_job(state["id"])["status"] == "stopped"
+    assert stages[-1] == "核对数据与统计"
+
+
+def test_final_gpu_guard_refuses_new_occupant(workspace, fake_launch, monkeypatch):
+    config, _ = ui.build_request(workspace)
+    monkeypatch.setattr(run_training, "load_experiment", lambda _module: config)
+    state = ui.start_job(workspace)
+    monkeypatch.setenv("PI05_UI_QUEUE_JOB", state["id"])
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "GPU-test1")
+    monkeypatch.setattr(run_training, "preflight", lambda _: {})
+    monkeypatch.setattr(run_training, "launch", lambda *_a, **_k: pytest.fail("busy GPU"))
+    with pytest.raises(SystemExit) as result:
+        run_training.main([state["module"], *ui.job_overrides(state)])
+    assert result.value.code == 75
+    assert (ui.job_directory(state["id"]) / "gpu-retry").exists()
+
+
+def test_race_returns_to_queue_without_repeating_preparation(workspace, fake_launch, monkeypatch):
+    config, _ = ui.build_request(workspace)
+    monkeypatch.setattr(run_training, "load_experiment", lambda _module: config)
+    state = ui.start_job(workspace)
+    history = []
+
+    def record(_dir, _state, label, *_args):
+        history.append(label)
+        if label == "训练中" and history.count(label) == 1:
+            raise ui.GpuBusyError
+
+    monkeypatch.setattr(ui, "run_stage", record)
+    monkeypatch.setattr(ui, "wait_for_gpus", lambda *_: history.append("wait"))
+    ui.worker(state["id"])
+    assert ui.read_job(state["id"])["status"] == "completed"
+    assert history == ["校验数据", "计算归一化统计", "核对数据与统计", "wait", "训练中", "wait", "训练中"]

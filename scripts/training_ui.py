@@ -205,7 +205,7 @@ def gpu_inventory():
     return {"gpus": gpus, "error": None}
 
 
-def validate_devices(selected, config, *, allow_busy=False):
+def validate_devices(selected, config):
     if not isinstance(selected, list) or not selected or len(set(selected)) != len(selected):
         raise ValueError("请选择至少一张 GPU，不能重复")
     inventory = gpu_inventory()
@@ -214,16 +214,75 @@ def validate_devices(selected, config, *, allow_busy=False):
         raise ValueError(inventory["error"] or "选中的 GPU 已不可用，请刷新 GPU 列表")
     if config.batch_size % len(selected) or len(selected) % config.fsdp_devices:
         raise ValueError("batch_size 必须能被 GPU 数量整除；GPU 数量必须能被 fsdp_devices 整除")
-    busy = [
-        available[device]["index"]
-        for device in selected
-        if (available[device]["used_mb"] or 0) > 1024 or (available[device]["utilization"] or 0) > 5
-    ]
-    if busy and not allow_busy:
-        raise ValueError(f"GPU {', '.join(busy)} 正在使用；请换卡，或明确勾选允许使用忙碌 GPU")
-    for job in jobs():
-        if job["status"] not in TERMINAL and set(selected).intersection(job.get("gpus", [])):
-            raise ValueError(f"所选 GPU 已被本仓库 UI 任务 {job['exp_name']} 预留")
+
+
+def gpu_blocker(selected):
+    """Fail closed on missing devices, unavailable counters or an unreadable process list."""
+    try:
+        inventory = gpu_inventory()
+        available = {gpu["uuid"]: gpu for gpu in inventory["gpus"]}
+        if inventory["error"] or not set(selected) <= available.keys():
+            return "无法确认所选 GPU 状态，等待重试"
+        devices = [available[key] for key in selected]
+        if any(gpu["used_mb"] is None or gpu["utilization"] is None for gpu in devices):
+            return "显存或利用率未知，等待重试"
+        busy = [gpu["index"] for gpu in devices if gpu["used_mb"] > 1024 or gpu["utilization"] > 5]
+        if busy:
+            return "仍在使用的 GPU " + ", ".join(busy)
+        result = subprocess.run(
+            ["nvidia-smi", "--query-compute-apps=gpu_uuid,pid", "--format=csv,noheader,nounits"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        )
+        for row in csv.reader(result.stdout.splitlines()):
+            if not row:
+                continue
+            device, pid = (v.strip() for v in row)
+            if device not in available or not pid.isdigit():
+                return "无法识别 GPU 计算进程，等待重试"
+            if device in selected:
+                return f"GPU {available[device]['index']} 仍有计算进程"
+    except (OSError, subprocess.SubprocessError, ValueError, csv.Error):
+        return "GPU 查询失败，等待重试"
+    return None
+
+
+def earlier_job(state):
+    # Tickets are assigned under submit_lock before publishing the worker. Older
+    # supervisors without a ticket keep their reservation until they finish.
+    for other in jobs():
+        if other["id"] == state["id"] or other["status"] in TERMINAL or other["host"] != state["host"]:
+            continue
+        if not set(state["gpus"]).intersection(other.get("gpus", [])):
+            continue
+        if (other.get("queue_ticket", 0), other["id"]) < (state.get("queue_ticket", 0), state["id"]):
+            return other["exp_name"]
+    return None
+
+
+def wait_for_gpus(directory, state):
+    consecutive = 0
+    state.pop("child_pid", None)
+    state.pop("child_start", None)
+    while True:
+        if (directory / "stop").exists():
+            raise StopRequestedError
+        previous = earlier_job(state)
+        reason = f"等待前序任务 {previous}" if previous else gpu_blocker(state["gpus"])
+        consecutive = 0 if reason else consecutive + 1
+        if consecutive == 3:
+            return
+        stage = reason or f"所选 GPU 全部空闲，连续确认 {consecutive}/3"
+        if state["stage"] != stage:
+            state.update(status="waiting_gpu", stage=stage, updated_at=now())
+            atomic_json(directory / "state.json", state)
+            print(f"[{now()}] 排队中 · {stage}", flush=True)
+        for _ in range(10):
+            if (directory / "stop").exists():
+                raise StopRequestedError
+            time.sleep(1)
 
 
 def build_request(request):
@@ -238,8 +297,8 @@ def build_request(request):
         path = config_ui.personal_path(module, owner, config.exp_name)
     if request.get("wandb_mode") not in ("online", "offline"):
         raise ValueError("请选择 W&B online 或 offline")
-    if type(request.get("auto_norm", True)) is not bool or type(request.get("allow_busy", False)) is not bool:
-        raise ValueError("auto_norm / allow_busy 必须是布尔值")
+    if type(request.get("auto_norm", True)) is not bool:
+        raise ValueError("auto_norm 必须是布尔值")
     stats_batch = request.get("stats_batch_size", 512)
     if type(stats_batch) is not int or stats_batch <= 0:
         raise ValueError("统计 batch 必须是正整数")
@@ -278,7 +337,15 @@ def preview(request, *, check_data=False):
 def launch_worker(state):
     directory = job_directory(state["id"])
     directory.mkdir(parents=True, exist_ok=True)
-    atomic_json(directory / "state.json", state)
+    try:
+        return spawn_worker(directory, state)
+    except OSError as error:
+        state.update(status="failed", error=str(error))
+        atomic_json(directory / "state.json", state)
+        raise
+
+
+def spawn_worker(directory, state):
     if "values" in state:
         atomic_json(
             directory / "run.json",
@@ -290,6 +357,7 @@ def launch_worker(state):
         )
     env = os.environ.copy()
     env["JAX_PLATFORMS"] = "cpu"
+    env["CUDA_VISIBLE_DEVICES"] = ""
     with (directory / "console.log").open("ab", buffering=0) as stream:
         child = subprocess.Popen(
             [
@@ -328,7 +396,7 @@ def start_job(request):
     if metadata.get("subtask_variant") == "in_hand_b_coarse" and not metadata.get("bundle_sha256"):
         raise FileNotFoundError("请准备 204 条四路训练包并设置 PI05_IN_HAND204_BUNDLE")
     with submit_lock():
-        validate_devices(request.get("gpus"), config, allow_busy=request.get("allow_busy", False))
+        validate_devices(request.get("gpus"), config)
         if any(job["status"] not in TERMINAL and job["checkpoint_dir"] == str(config.checkpoint_dir) for job in jobs()):
             raise ValueError("同一实验已有任务正在运行，请更换实验名称")
         if config.checkpoint_dir.exists():
@@ -346,6 +414,7 @@ def start_job(request):
             "id": uuid.uuid4().hex,
             "host": socket.gethostname(),
             "status": "queued",
+            "queue_ticket": time.monotonic_ns(),
             "stage": "等待数据校验",
             "created_at": now(),
             "updated_at": now(),
@@ -365,12 +434,7 @@ def start_job(request):
             "stats_batch_size": request.get("stats_batch_size", 512),
             "resume": False,
         }
-        try:
-            return launch_worker(state)
-        except OSError as error:
-            state.update(status="failed", error=str(error))
-            atomic_json(job_directory(state["id"]) / "state.json", state)
-            raise
+        return launch_worker(state)
 
 
 def start_bc_job(request, *, prepare_only=False):
@@ -379,7 +443,7 @@ def start_bc_job(request, *, prepare_only=False):
     config = validate_request(request)
     with submit_lock():
         if not prepare_only:
-            validate_devices(request.get("gpus"), config, allow_busy=request.get("allow_busy", False))
+            validate_devices(request.get("gpus"), config)
             if config.checkpoint_dir.exists():
                 raise ValueError("实验 checkpoint 已存在；请换实验名，或从任务记录续训")
         if any(job["status"] not in TERMINAL and job["checkpoint_dir"] == str(config.checkpoint_dir) for job in jobs()):
@@ -388,6 +452,7 @@ def start_bc_job(request, *, prepare_only=False):
             "id": uuid.uuid4().hex,
             "host": socket.gethostname(),
             "status": "queued",
+            "queue_ticket": time.monotonic_ns(),
             "stage": "等待冻结示范与 DAgger 数据",
             "created_at": now(),
             "updated_at": now(),
@@ -424,7 +489,7 @@ def resume_job(request):
         if any(job["status"] not in TERMINAL and job["checkpoint_dir"] == original["checkpoint_dir"] for job in jobs()):
             raise ValueError("同一实验已有任务正在运行")
         selected = request.get("gpus", original["gpus"])
-        validate_devices(selected, config, allow_busy=request.get("allow_busy", False))
+        validate_devices(selected, config)
         # A failed preflight has no checkpoint: retry from scratch. Existing checkpoints use strict resume.
         resume = Path(original["checkpoint_dir"]).exists()
         if resume and not any(
@@ -435,6 +500,7 @@ def resume_job(request):
             **original,
             "id": uuid.uuid4().hex,
             "status": "queued",
+            "queue_ticket": time.monotonic_ns(),
             "stage": "准备恢复" if resume else "准备重试",
             "created_at": now(),
             "updated_at": now(),
@@ -470,12 +536,20 @@ class StopRequestedError(Exception):
     pass
 
 
+class GpuBusyError(Exception):
+    pass
+
+
 def run_stage(directory, state, label, command, env):
     state.update(status="running", stage=label, updated_at=now())
     atomic_json(directory / "state.json", state)
     if (directory / "stop").exists():
         raise StopRequestedError
     print(f"\n[{now()}] {label}", flush=True)
+    if env.get("JAX_PLATFORMS") == "cpu":
+        # Leave CPU priority and BLAS capacity for active trainers during preparation.
+        command = ["nice", "-n", "10", *command]
+        env = {**env, "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}
     child = subprocess.Popen(
         command, cwd=common.repository_root(), env=env, stdin=subprocess.DEVNULL, start_new_session=True
     )
@@ -486,6 +560,9 @@ def run_stage(directory, state, label, command, env):
             if (directory / "stop").exists():
                 raise StopRequestedError
             time.sleep(0.3)
+        if child.returncode == 75 and (directory / "gpu-retry").is_file():
+            (directory / "gpu-retry").unlink()
+            raise GpuBusyError
         if child.returncode:
             raise RuntimeError(f"{label}失败，退出码 {child.returncode}；请查看下方日志")
     finally:
@@ -627,13 +704,22 @@ def worker(job_id):
 
         env = cuda_environment(state["gpus"])
         state["training_environment"] = {key: env[key] for key in (*CUDA_SETTINGS, "CUDA_VISIBLE_DEVICES")}
-        atomic_json(directory / "state.json", state)
-        if hashlib.sha256(path.read_bytes()).hexdigest() != state["config_sha256"]:
-            raise ValueError("准备过程中配置被修改，请新建实验")
+        env["PI05_UI_QUEUE_JOB"] = job_id
         command = [*python, "scripts.run_training", state["module"], *overrides, "--wandb-mode", state["wandb_mode"]]
         if state["resume"]:
             command.append("--resume")
-        run_stage(directory, state, "训练中", command, env)
+        while True:
+            wait_for_gpus(directory, state)
+            if hashlib.sha256(path.read_bytes()).hexdigest() != state["config_sha256"]:
+                raise ValueError("准备或排队过程中配置被修改，请新建实验")
+            if not state["resume"] and Path(state["checkpoint_dir"]).exists():
+                raise ValueError("排队期间已出现同名 checkpoint，请更换实验名称")
+            try:
+                run_stage(directory, state, "训练中", command, env)
+            except GpuBusyError:
+                print("训练前复查发现 GPU 不可用，重新排队", flush=True)
+            else:
+                break
         state.update(status="completed", stage="训练完成")
     except StopRequestedError:
         state.update(status="stopped", stage="已停止")
@@ -744,6 +830,7 @@ def handler_class(token):
                     value = {
                         "baselines": config_ui.experiment_catalog(),
                         "personal": config_ui.personal_catalog(),
+                        "gpu_queue": True,
                         "repository": str(common.repository_root()),
                         "python": sys.executable,
                         "host": socket.gethostname(),

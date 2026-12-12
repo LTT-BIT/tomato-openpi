@@ -436,6 +436,16 @@ def main(argv: list[str] | None = None) -> None:
     if config.resume and not config.checkpoint_dir.exists():
         raise FileNotFoundError("Cannot resume a missing experiment; remove --resume for a new run")
     with launch_lock(config):
+        # Preflight can take minutes. Recheck immediately before the trainer
+        # initializes CUDA; only this explicit pre-training rejection may retry.
+        if job_id := os.environ.pop("PI05_UI_QUEUE_JOB", None):
+            from scripts.training_ui import gpu_blocker
+            from scripts.training_ui import job_directory
+
+            if reason := gpu_blocker(os.environ["CUDA_VISIBLE_DEVICES"].split(",")):
+                print(reason, flush=True)
+                (job_directory(job_id) / "gpu-retry").touch()
+                raise SystemExit(75)
         launch(config, wandb_mode=args.wandb_mode, inputs=inputs)
 
 

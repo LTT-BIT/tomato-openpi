@@ -12,7 +12,7 @@ const fields = new Map();
 const groupedSamplingModes = new Set(['weighted_replacement', 'stratified_batch_shuffle', 'stratified_batch_replacement']);
 function isGroupedSamplingMode(mode) { return groupedSamplingModes.has(mode); }
 const terminal = new Set(['completed', 'failed', 'stopped', 'interrupted']);
-const statusNames = {queued:'等待中', running:'运行中', completed:'训练完成', failed:'失败', stopped:'已停止', interrupted:'已中断', orphaned:'管理进程中断，子进程仍运行'};
+const statusNames = {queued:'等待准备', waiting_gpu:'排队等卡', running:'运行中', completed:'训练完成', failed:'失败', stopped:'已停止', interrupted:'已中断', orphaned:'管理进程中断，子进程仍运行'};
 const definitions = {
   identity: [['owner','配置负责人','text'],['exp_name','实验名称','text']],
   data: [['dataset_root','数据集目录（每行一个，可先添加父目录再识别）','paths'],['repo_id','数据集 repo_id','text'],['dataset_version','数据版本','text'],['sources','数据来源（每行一项）','lines'],['assets_dir','归一化统计父目录','path'],['asset_id','统计名称 asset_id','text']],
@@ -318,7 +318,7 @@ function request(){
   }
   values.sampling_mode=$('sampling-mode').value;values.sampling_groups=[];
   if(isGroupedSamplingMode(values.sampling_mode))for(const row of $('groups').children){const item={name:row.querySelector('[data-key=name]').value.trim(),weight:Number(row.querySelector('[data-key=weight]').value),episodes:parseIds(row.querySelector('[data-key=episodes]').value)};const lwInput=row.querySelector('[data-key=loss_weight]');if(lwInput&&lwInput.value.trim()!==''){const lw=Number(lwInput.value);if(lw!==1)item.loss_weight=lw;}values.sampling_groups.push(item);}
-  return {baseline,source_sha256:sourceHash,owner,values,gpus:selectedGPUs(),wandb_mode:$('wandb-mode').value,auto_norm:$('auto-norm').checked,allow_busy:$('allow-busy').checked,stats_batch_size:statsBatch};
+  return {baseline,source_sha256:sourceHash,owner,values,gpus:selectedGPUs(),wandb_mode:$('wandb-mode').value,auto_norm:$('auto-norm').checked,stats_batch_size:statsBatch};
 }
 function syncBcMode(){
   for(const id of ['bc-data','bc-prepare'])$(id)?.classList.toggle('hidden',!bcMode);
@@ -352,7 +352,7 @@ function bcRequest(){
 }
 async function submitBc(prepareOnly){
   const job=await api(prepareOnly?'/api/bc/prepare':'/api/bc/start',bcRequest());
-  notice(prepareOnly?'正在后台生成配置与统计；完成后不会启动训练。':'正在检查当前样本，自动准备配置与统计；通过后进入训练。');
+  notice(prepareOnly?'正在后台生成配置与统计；完成后不会启动训练。':'正在准备配置与统计。所选 GPU 全部空闲后自动训练，可在任务记录中取消排队。');
   await refreshJobs();await showJob(job.id);$('output-section').scrollIntoView({behavior:'smooth'});
 }
 function jobStatus(job){return job.prepare_only&&job.status==='completed'?'准备完成':statusNames[job.status]||job.status;}
@@ -364,7 +364,7 @@ async function stopTask(id){
   const job=await api('/api/job?id='+id);
   if(job.read_only)throw Error('CLI接入任务仅供查看，请使用原CLI管理训练');
   if(terminal.has(job.status))throw Error('该任务已结束');
-  if(!confirm('停止任务 '+job.exp_name+'？准备/下载过程也会停止，只保留已保存的 checkpoint。'))return;
+  if(!confirm(job.status==='waiting_gpu'?'取消排队 '+job.exp_name+'？若刚开始训练也会停止。':'停止任务 '+job.exp_name+'？准备/下载过程也会停止，只保留已保存的 checkpoint。'))return;
   const result=await api('/api/stop',{id});notice(result.message);
   await refreshJobs();await showJob(id);
 }
@@ -374,7 +374,7 @@ async function refreshJobs(){
     const row=node('div',undefined,'job-row'),button=node('button',job.exp_name,'job');
     button.append(node('small',`${jobStatus(job)} · ${job.stage||''} · ${job.created_at}`));
     button.addEventListener('click',()=>perform(async()=>{await showJob(job.id);$('output-section').scrollIntoView({behavior:'smooth',block:'start'});}));row.append(button);
-    if(!job.read_only&&!terminal.has(job.status)){const stop=node('button','停止任务','danger');stop.addEventListener('click',()=>perform(()=>stopTask(job.id),stop));row.append(stop);}
+    if(!job.read_only&&!terminal.has(job.status)){const stop=node('button',job.status==='waiting_gpu'?'取消排队':'停止任务','danger');stop.addEventListener('click',()=>perform(()=>stopTask(job.id),stop));row.append(stop);}
     $('jobs').append(row);
   }
 }
@@ -416,7 +416,7 @@ for(const id of ['paper-timestamp','paper-correlated'])$(id).addEventListener('c
 for(const id of ['prompt-mode','video-views'])$(id).addEventListener('change',updateFeatureSelection);
 $('tomato-training').addEventListener('click',()=>perform(()=>chooseBaseline(tomatoBaseline)));
 $('check').addEventListener('click',()=>perform(()=>showPreview(true),$('check')));
-$('start').addEventListener('click',()=>perform(async()=>{if(bcMode)return submitBc(false);const job=await api('/api/start',request());notice((job.creates_config?'已保存新配置':'已复用原配置')+'，本次实验已记录；数据检查通过后进入训练。');await refreshCatalog();await refreshJobs();await showJob(job.id);$('output-section').scrollIntoView({behavior:'smooth'});},$('start')));
+$('start').addEventListener('click',()=>perform(async()=>{if(bcMode)return submitBc(false);const job=await api('/api/start',request());notice((job.creates_config?'已保存新配置':'已复用原配置')+'，本次实验已记录；数据和统计检查通过后等待所选 GPU 全部空闲，再自动训练。');await refreshCatalog();await refreshJobs();await showJob(job.id);$('output-section').scrollIntoView({behavior:'smooth'});},$('start')));
 $('reset').addEventListener('click',()=>perform(()=>bcMode?chooseBcMode():chooseBaseline(baseline),$('reset')));
 $('new-stats').addEventListener('click',independentStats);
 $('sampling-mode').addEventListener('change',()=>{const enabled=isGroupedSamplingMode($('sampling-mode').value);$('groups-panel').classList.toggle('hidden',!enabled);if(enabled&&!$('groups').children.length&&!protocol?.bundle_grouping){addGroup({name:'A',weight:7,episodes:[]});addGroup({name:'B',weight:3,episodes:[]});}updatePath();});
@@ -428,13 +428,14 @@ $('refresh-gpus').addEventListener('click',()=>perform(refreshGPUs,$('refresh-gp
 $('select-free').addEventListener('click',()=>{for(const input of document.querySelectorAll('#gpus input')){const gpu=gpuData.find(g=>g.uuid===input.value);input.checked=gpu.used_mb!==null&&gpu.utilization!==null&&gpu.used_mb<=1024&&gpu.utilization<=5;}});
 $('refresh-jobs').addEventListener('click',()=>perform(refreshJobs,$('refresh-jobs')));
 for(const id of ['stop','stop-active'])$(id).addEventListener('click',()=>perform(()=>stopTask(currentJob),$(id)));
-$('resume').addEventListener('click',()=>perform(async()=>{const selected=selectedGPUs();const payload={id:currentJob,allow_busy:$('allow-busy').checked};if(selected.length)payload.gpus=selected;const job=await api('/api/resume',payload);notice('使用原配置重试 / 续训，当前表单的参数修改不会应用到旧任务。');await refreshJobs();await showJob(job.id);},$('resume')));
+$('resume').addEventListener('click',()=>perform(async()=>{const selected=selectedGPUs();const payload={id:currentJob};if(selected.length)payload.gpus=selected;const job=await api('/api/resume',payload);notice('使用原配置重试 / 续训，当前表单的参数修改不会应用到旧任务。');await refreshJobs();await showJob(job.id);},$('resume')));
 $('browse-close').addEventListener('click',()=>$('browser').close());
 $('browse-go').addEventListener('click',()=>perform(()=>browse($('browse-path').value)));
 $('browse-parent').addEventListener('click',()=>perform(()=>browse(browseState.parent)));
 $('browse-select').addEventListener('click',()=>{browseTarget.value=browseTarget.id.startsWith('bc-')?[...new Set([...datasetPaths(browseTarget.value),browseState.path])].join('\n'):browseTarget.id==='field-dataset_root'?appendDatasetPath(browseTarget.value,browseState.path):browseState.path;browseTarget.dispatchEvent(new Event('input'));browseTarget.dispatchEvent(new Event('change'));$('browser').close();});
 async function refreshCatalog(){
   const info=await api('/api/baselines');
+  $('queue-help').textContent=info.gpu_queue?'可以勾选忙碌的卡。启动后先用 CPU 准备配置和统计，再等所选 GPU 连续三次全部空闲后自动训练。关掉页面仍会排队，可在任务记录中取消。':'当前服务端尚未启用自动排队，请重启训练 UI 后刷新页面。';
   tomatoBaseline=info.tomato_baseline;
   $('runtime').textContent=(info.host?'服务器：'+(info.server_label||info.host)+' · '+info.host+'\n':'')+info.repository+'\nPython: '+info.python;
   for(const [id,entries] of [['baseline-list',info.baselines],['personal-list',info.personal||[]]]){
