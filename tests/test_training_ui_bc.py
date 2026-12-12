@@ -208,3 +208,50 @@ def test_stopped_preparation_never_runs_later_stages(preparation, monkeypatch):
     assert ui.read_job(state["id"])["status"] == "stopped"
     assert not (directory / "bc_result.json").exists()
     assert not Path(state["checkpoint_dir"]).exists()
+
+
+def test_reason_filter_uses_episode_provenance_and_rejects_mixed_or_unknown(tmp_path, monkeypatch):
+    from openpi.training import dagger_bc
+
+    roots = []
+    for name, reasons in [("early", ["F01_early"]), ("retry", ["F02_retry"]), ("roll", ["F03_roll"])]:
+        root = tmp_path / name
+        (root / "meta").mkdir(parents=True)
+        (root / "processing").mkdir()
+        (root / "meta/info.json").write_text(json.dumps({"output_profile": dagger_bc.ALIGNED_PROFILE}))
+        (root / "meta/episodes.jsonl").write_text("\n".join(json.dumps({"episode_index": i}) for i in range(len(reasons))))
+        for i, reason in enumerate(reasons):
+            (root / f"processing/episode_{i:06d}.json").write_text(json.dumps({"reason_code": reason}))
+        roots.append(root)
+    monkeypatch.setattr(dagger_bc, "expand_bc_roots", lambda _: roots)
+    assert bc_ui.selected_bc_roots([str(tmp_path)], ["F02_retry"]) == [roots[1]]
+    assert bc_ui.selected_bc_roots([str(tmp_path)], ["F01_early", "F03_roll"]) == [roots[0], roots[2]]
+    (roots[1] / "meta/episodes.jsonl").write_text('{"episode_index": 0}\n{"episode_index": 1}\n')
+    (roots[1] / "processing/episode_000001.json").write_text(json.dumps({"reason_code": "F01_early"}))
+    with pytest.raises(ValueError, match="混合类别"):
+        bc_ui.selected_bc_roots([str(tmp_path)], ["F02_retry"])
+    (roots[1] / "processing/episode_000001.json").write_text(json.dumps({"reason_code": "F04_other"}))
+    with pytest.raises(ValueError, match="不受支持"):
+        bc_ui.selected_bc_roots([str(tmp_path)], ["F02_retry"])
+
+
+def test_reason_selection_validation(preparation):
+    for reasons in ([], ["F04_other"], ["F02_retry", "F02_retry"]):
+        preparation["bc"]["reasons"] = reasons
+        with pytest.raises(ValueError, match="类别"):
+            bc_ui.validate_request(preparation)
+
+
+def test_reason_selection_changes_versions_and_reuses_identical_selection(preparation, tmp_path, monkeypatch):
+    # Hold the delivery fixed to verify that the selection itself participates in versioning.
+    monkeypatch.setattr(bc_ui, "selected_bc_roots", lambda roots, _reasons: [Path(p) for p in roots])
+    preparation["bc"]["reasons"] = ["F02_retry"]
+    retry = prepare_at(tmp_path, preparation, "retry")
+    repeated = prepare_at(tmp_path, preparation, "retry_again")
+    preparation["bc"]["reasons"] = ["F01_early", "F02_retry"]
+    expanded = prepare_at(tmp_path, preparation, "expanded")
+    assert retry["input_fingerprint"] == repeated["input_fingerprint"]
+    assert repeated["statistics"] == "已验证，可复用"
+    assert retry["input_fingerprint"] != expanded["input_fingerprint"]
+    assert retry["norm_dir"] != expanded["norm_dir"]
+    assert expanded["statistics"] == "已重新计算"

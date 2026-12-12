@@ -251,6 +251,7 @@ test('BC protocol shows delivered reasons, eligible starts and fixed 30Hz sampli
 test('BC preparation uses selected pools and automatic count without unrelated baseline data',()=>{
   const {run,elements}=setup();
   for(const [id,value] of Object.entries({'bc-demo-roots':'/demo/a\n/demo/b','bc-bc-roots':'/bc/delivery','bc-views':'4','bc-training-method':'vlm_lora_expert_full','bc-demo-count':'','bc-demo-weight':'7','bc-bc-weight':'3'}))elements.set(id,Object.assign(new Element('input'),{value}));
+  for(const [id,checked] of [['bc-reason-early',false],['bc-reason-retry',true],['bc-reason-roll',false]])elements.set(id,Object.assign(new Element('input'),{checked}));
   run(`$('sampling-mode').value='epoch_shuffle';
     fields.set('owner',{input:{value:'tester'},type:'text'});
     fields.set('exp_name',{input:{value:'bc_trial'},type:'text'});
@@ -258,7 +259,7 @@ test('BC preparation uses selected pools and automatic count without unrelated b
     fields.set('sources',{input:{value:'unrelated-source'},type:'lines'});
     fields.set('asset_id',{input:{value:'unrelated-statistics'},type:'text'});`);
   const payload=JSON.parse(run('JSON.stringify(bcRequest())'));
-  assert.deepEqual(payload.bc,{training_method:'vlm_lora_expert_full',demo:['/demo/a','/demo/b'],bc:['/bc/delivery'],video_views:4,expected_demo_episodes:null,demo_weight:7,bc_weight:3});
+  assert.deepEqual(payload.bc,{reasons:['F02_retry'],training_method:'vlm_lora_expert_full',demo:['/demo/a','/demo/b'],bc:['/bc/delivery'],video_views:4,expected_demo_episodes:null,demo_weight:7,bc_weight:3});
   assert.equal(payload.values.batch_size,256);
   assert.equal(payload.values.exp_name,'bc_trial');
   assert.equal(payload.values.rtc_max_delay,0);

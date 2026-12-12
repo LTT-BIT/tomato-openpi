@@ -16,6 +16,7 @@ from training_configs import common
 
 BASELINE = "training_configs.experiments.tomato_sharpa.baseline.tomato_fr3_sharpa_fullft_v1"
 CONFIG_NAME = "pi05_sharpa_demo_dagger_bc_delta_v1"
+REASONS = ("F01_early", "F02_retry", "F03_roll")
 TUNING = (*editor.TRAIN_INTS, *editor.LR_FIELDS, *editor.OPT_FIELDS, "weight_path", "project_name", "action_horizon")
 
 
@@ -23,11 +24,46 @@ def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
+def selected_bc_roots(roots, reasons):
+    """Select complete, provenance-labelled deliveries; never silently include a mixed package."""
+    from openpi.training.dagger_bc import ALIGNED_PROFILE
+    from openpi.training.dagger_bc import expand_bc_roots
+
+    result = []
+    for root in expand_bc_roots(roots):
+        info = json.loads((root / "meta/info.json").read_text())
+        if info.get("output_profile") != ALIGNED_PROFILE:
+            raise ValueError(f"无法按原因筛选旧版 DAgger 数据：{root}")
+        episodes = [json.loads(row) for row in (root / "meta/episodes.jsonl").read_text().splitlines() if row.strip()]
+        if not episodes:
+            raise ValueError(f"DAgger 数据没有 episode：{root}")
+        found = set()
+        for episode in episodes:
+            path = root / f"processing/episode_{episode['episode_index']:06d}.json"
+            try:
+                reason = json.loads(path.read_text())["reason_code"]
+            except (OSError, ValueError, KeyError) as exc:
+                raise ValueError(f"无法读取 DAgger 样本原因：{path}") from exc
+            if reason not in REASONS:
+                raise ValueError(f"DAgger 样本原因不受支持：{path}：{reason}")
+            found.add(reason)
+        if found & set(reasons):
+            if not found <= set(reasons):
+                raise ValueError(f"单个 DAgger 数据集包含已选和未选的混合类别，无法安全筛选：{root}")
+            result.append(root)
+    if not result:
+        raise ValueError("所选 DAgger 类别没有匹配的数据")
+    return result
+
+
 def validate_request(request):
     editor.identifier(request["owner"], "负责人")
     values = request["values"]
     editor.identifier(values["exp_name"], "实验名称")
     options = request["bc"]
+    reasons = options.get("reasons")
+    if reasons is not None and (not isinstance(reasons, list) or not reasons or any(r not in REASONS for r in reasons) or len(set(reasons)) != len(reasons)):
+        raise ValueError("请至少选择一种有效的 DAgger 样本类别")
     if options.get("training_method", DEFAULT_METHOD) not in METHODS:
         raise ValueError("未知的 DAgger 训练方式")
     for role in ("demo", "bc"):
@@ -79,7 +115,8 @@ def prepare_run(directory):
     validate_request(request)
     options, root = request["bc"], common.repository_root()
     demo = [str(Path(p).expanduser().resolve(strict=True)) for p in options["demo"]]
-    bc = [str(p) for p in expand_bc_roots(options["bc"])]
+    reasons = options.get("reasons")
+    bc = [str(p) for p in (selected_bc_roots(options["bc"], reasons) if reasons is not None else expand_bc_roots(options["bc"]))]
     sources = [
         {"root": p, "role": role, "files": inventory(Path(p), videos=True)}
         for role, paths in (("demo", demo), ("bc", bc))
@@ -91,6 +128,7 @@ def prepare_run(directory):
     key = fingerprint(
         {
             "sources": sources,
+            "reasons": sorted(reasons) if reasons is not None else None,
             "version": VERSION,
             "views": options["video_views"],
             "horizon": request["values"]["action_horizon"],
@@ -183,6 +221,7 @@ def prepare_run(directory):
             "checkpoint_dir": str(config.checkpoint_dir),
             "manifest": str(manifest),
             "input_fingerprint": key,
+            "selected_reasons": sorted(reasons) if reasons is not None else None,
             "reused_inputs": reused,
             "norm_dir": str(norm),
             "statistics": statistics,

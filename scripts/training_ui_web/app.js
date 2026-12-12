@@ -347,7 +347,7 @@ function bcRequest(){
   delete result.baseline;delete result.source_sha256;
   const count=$('bc-demo-count').value.trim();
   result.values.rtc_max_delay=0;result.values.paper_trial='none';
-  result.bc={training_method:$('bc-training-method').value,demo:datasetPaths($('bc-demo-roots').value),bc:datasetPaths($('bc-bc-roots').value),video_views:Number($('bc-views').value),expected_demo_episodes:count===''?null:Number(count),demo_weight:Number($('bc-demo-weight').value),bc_weight:Number($('bc-bc-weight').value)};
+  result.bc={reasons:[['bc-reason-early','F01_early'],['bc-reason-retry','F02_retry'],['bc-reason-roll','F03_roll']].filter(([id])=>$(id).checked).map(([,reason])=>reason),training_method:$('bc-training-method').value,demo:datasetPaths($('bc-demo-roots').value),bc:datasetPaths($('bc-bc-roots').value),video_views:Number($('bc-views').value),expected_demo_episodes:count===''?null:Number(count),demo_weight:Number($('bc-demo-weight').value),bc_weight:Number($('bc-bc-weight').value)};
   return result;
 }
 async function submitBc(prepareOnly){

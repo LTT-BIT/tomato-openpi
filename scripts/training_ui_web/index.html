@@ -14,6 +14,7 @@
   <div class="fields">
     <label class="full">示范数据目录（每行一个 LeRobot 根目录）<div class="path-input"><textarea id="bc-demo-roots" placeholder="/path/to/reviewed_demo"></textarea><button id="bc-browse-demo" type="button">浏览添加</button></div></label>
     <label class="full">DAgger BC 目录（每行一个根目录或封存包交付目录）<div class="path-input"><textarea id="bc-bc-roots" placeholder="/path/to/BC"></textarea><button id="bc-browse-bc" type="button">浏览添加</button></div></label>
+    <div class="full bc-reasons"><span>DAgger 样本类别</span><div><label><input type="checkbox" id="bc-reason-early"> early</label><label><input type="checkbox" id="bc-reason-retry" checked> retry</label><label><input type="checkbox" id="bc-reason-roll"> roll</label></div><p class="help">默认只选 retry；示范数据仍然参与混训。类别或数据变化后会重新准备对应的数据配置和统计绑定。</p></div>
     <label>训练方式<select id="bc-training-method"><option value="vlm_lora_expert_full" selected>VLM LoRA＋动作专家全量（默认）</option><option value="fullft">VLM＋动作专家全参</option><option value="dual_lora">VLM＋动作专家双 LoRA</option></select></label>
     <label>视频输入<select id="bc-views"><option value="3">三路 RGB</option><option value="4" selected>四路 RGB＋ROI</option></select></label>
     <label>预期示范条数（空白自动统计）<input id="bc-demo-count" type="number" min="1" placeholder="自动统计"></label>
