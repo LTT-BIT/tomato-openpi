@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -22,6 +23,7 @@ from scripts import training_ui as ui
 from scripts import training_ui_config as editor
 from training_configs import common
 
+REAL_LAUNCH_WORKER = ui.launch_worker
 BASE = "training_configs.experiments.tomato_wuji.baseline.tomato_fr3_lora_v1"
 
 
@@ -250,10 +252,13 @@ def test_launch_saves_personal_file_without_mutating_baseline(workspace, fake_la
     assert state["module"].endswith("template.alice.alice_test_ui")
     assert hashlib.sha256(source).hexdigest() == state["config_sha256"]
     assert state["wandb_mode"] == "offline"
-    with pytest.raises(ValueError, match="预留"):
-        ui.start_job({**workspace, "values": {**workspace["values"], "exp_name": "another"}})
-    with pytest.raises(ValueError, match="正在使用"):
-        ui.start_job({**workspace, "gpus": ["GPU-test1"]})
+    second = ui.start_job({**workspace, "values": {**workspace["values"], "exp_name": "another"}})
+    assert ui.earlier_job(second) == state["exp_name"]
+    assert ui.earlier_job(state) is None
+    separate = ui.start_job(
+        {**workspace, "values": {**workspace["values"], "exp_name": "separate"}, "gpus": ["GPU-test1"]}
+    )
+    assert ui.earlier_job(separate) is None
     with pytest.raises(ValueError, match="同一实验已有任务"):
         ui.start_job({**workspace, "gpus": ["GPU-test1"], "allow_busy": True})
     state["status"] = "completed"
@@ -299,7 +304,7 @@ def test_gpu_validation(workspace, monkeypatch):
             ui.validate_devices(selected, config)
     with pytest.raises(ValueError, match="整除"):
         ui.validate_devices(["GPU-test0"], replace(config, fsdp_devices=2))
-    ui.validate_devices(["GPU-test0", "GPU-test1"], config, allow_busy=True)
+    ui.validate_devices(["GPU-test0", "GPU-test1"], config)
     monkeypatch.setattr(ui, "gpu_inventory", lambda: {"gpus": [], "error": "nvidia-smi missing"})
     with pytest.raises(ValueError, match="nvidia-smi missing"):
         ui.validate_devices(["GPU-test0"], config)
@@ -343,6 +348,7 @@ def test_worker_sequences_cpu_preparation_and_gpu_training(workspace, fake_launc
     monkeypatch.setattr(
         ui, "run_stage", lambda directory, state, label, command, env: calls.append((label, command, env))
     )
+    monkeypatch.setattr(ui, "wait_for_gpus", lambda *_: None)
     ui.worker(state["id"])
     assert [row[0] for row in calls] == ["校验数据", "计算归一化统计", "核对数据与统计", "训练中"]
     assert all(row[2]["JAX_PLATFORMS"] == "cpu" and row[2]["CUDA_VISIBLE_DEVICES"] == "" for row in calls[:-1])
@@ -370,6 +376,7 @@ def test_worker_failure_never_reaches_training(workspace, fake_launch, monkeypat
         raise ValueError("invalid dataset")
 
     monkeypatch.setattr(ui, "run_stage", fail)
+    monkeypatch.setattr(ui, "wait_for_gpus", lambda *_: None)
     ui.worker(state["id"])
     assert calls == ["校验数据"]
     assert ui.read_job(state["id"])["status"] == "failed"
@@ -505,8 +512,8 @@ def test_living_training_child_keeps_gpu_reserved_after_supervisor_exit(workspac
     state.update(worker_start="dead-supervisor", child_pid=os.getpid(), child_start=ui.process_identity(os.getpid()))
     ui.atomic_json(ui.job_directory(state["id"]) / "state.json", state)
     assert ui.read_job(state["id"])["status"] == "orphaned"
-    with pytest.raises(ValueError, match="预留"):
-        ui.validate_devices(["GPU-test0"], editor.baseline_config(BASE))
+    second = ui.start_job({**workspace, "values": {**workspace["values"], "exp_name": "another"}})
+    assert ui.earlier_job(second) == state["exp_name"]
 
 
 def test_reuse_records_each_run_without_new_personal_file(workspace, fake_launch):
@@ -571,6 +578,7 @@ def test_run_override_matches_all_stages_and_resume(workspace, fake_launch, monk
     assert config.policy_metadata["dataset_root"] == config.data.lerobot_datasets[0].root == "/tmp/relocated"
     calls = []
     monkeypatch.setattr(ui, "run_stage", lambda directory, state, label, command, env: calls.append(command))
+    monkeypatch.setattr(ui, "wait_for_gpus", lambda *_: None)
     ui.worker(state["id"])
     assert len(calls) == 4
     assert all(
@@ -712,6 +720,7 @@ def test_flash_ui_records_and_forwards_effective_input_pipeline(
     monkeypatch.setattr(run_training, "load_experiment", lambda module: config)
     calls = []
     monkeypatch.setattr(ui, "run_stage", lambda directory, state, label, command, env: calls.append((label, env)))
+    monkeypatch.setattr(ui, "wait_for_gpus", lambda *_: None)
     ui.worker(state["id"])
     saved = ui.read_job(state["id"])
     assert saved["status"] == "completed", saved.get("error")
@@ -719,3 +728,177 @@ def test_flash_ui_records_and_forwards_effective_input_pipeline(
     assert calls[-1][1]["FLASH_INPUT_PIPELINE"] == expected
     assert saved["training_environment"]["FLASH_INPUT_PIPELINE"] == expected
     assert calls[-1][1]["JAX_PLATFORMS"] == "cuda"
+
+
+def test_gpu_blocker_checks_every_selected_card_and_fails_closed(workspace, monkeypatch):
+    inventory = ui.gpu_inventory()
+    monkeypatch.setattr(ui, "gpu_inventory", lambda: inventory)
+    result = subprocess.CompletedProcess([], 0, "GPU-test1, 345\n")
+    monkeypatch.setattr(ui.subprocess, "run", lambda *_a, **_kw: result)
+    selected = ["GPU-test0", "GPU-test1"]
+    assert ui.gpu_blocker(["GPU-test0"]) is None
+    assert ui.gpu_blocker(selected)
+    second = inventory["gpus"][1]
+    second.update(used_mb=0, utilization=0)
+    assert "计算进程" in ui.gpu_blocker(selected)
+    result.stdout = ""
+    assert ui.gpu_blocker(selected) is None
+    for key, value in (("used_mb", 1025), ("utilization", 6), ("used_mb", None), ("utilization", None)):
+        second[key] = value
+        assert ui.gpu_blocker(selected)
+        second[key] = 0
+    result.stdout = "not a valid process list"
+    assert ui.gpu_blocker(selected)
+    inventory["gpus"].pop()
+    assert ui.gpu_blocker(selected)
+
+
+def test_cancel_gpu_wait_does_not_launch(workspace, fake_launch, monkeypatch):
+    config, _ = ui.build_request(workspace)
+    monkeypatch.setattr(run_training, "load_experiment", lambda _module: config)
+    state = ui.start_job({**workspace, "gpus": ["GPU-test1"], "allow_busy": True})
+    stages = []
+    monkeypatch.setattr(ui, "run_stage", lambda _d, _s, label, *_args: stages.append(label))
+
+    def stop(_seconds):
+        assert ui.read_job(state["id"])["status"] == "waiting_gpu"
+        ui.stop_job(state["id"])
+
+    monkeypatch.setattr(ui.time, "sleep", stop)
+    ui.worker(state["id"])
+    assert ui.read_job(state["id"])["status"] == "stopped"
+    assert stages[-1] == "核对数据与统计"
+
+
+def test_final_gpu_guard_refuses_new_occupant(workspace, fake_launch, monkeypatch):
+    config, _ = ui.build_request(workspace)
+    monkeypatch.setattr(run_training, "load_experiment", lambda _module: config)
+    state = ui.start_job(workspace)
+    monkeypatch.setenv("PI05_UI_QUEUE_JOB", state["id"])
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "GPU-test1")
+    monkeypatch.setattr(run_training, "preflight", lambda _: {})
+    monkeypatch.setattr(run_training, "launch", lambda *_a, **_k: pytest.fail("busy GPU"))
+    with pytest.raises(SystemExit) as result:
+        run_training.main([state["module"], *ui.job_overrides(state)])
+    assert result.value.code == 75
+    assert (ui.job_directory(state["id"]) / "gpu-retry").exists()
+
+
+def test_race_returns_to_queue_without_repeating_preparation(workspace, fake_launch, monkeypatch):
+    config, _ = ui.build_request(workspace)
+    monkeypatch.setattr(run_training, "load_experiment", lambda _module: config)
+    state = ui.start_job(workspace)
+    history = []
+
+    def record(_dir, _state, label, *_args):
+        history.append(label)
+        if label == "训练中" and history.count(label) == 1:
+            raise ui.GpuBusyError
+
+    monkeypatch.setattr(ui, "run_stage", record)
+    monkeypatch.setattr(ui, "wait_for_gpus", lambda *_: history.append("wait"))
+    ui.worker(state["id"])
+    assert ui.read_job(state["id"])["status"] == "completed"
+    assert history == ["校验数据", "计算归一化统计", "核对数据与统计", "wait", "训练中", "wait", "训练中"]
+
+
+def test_queue_requires_three_consecutive_idle_checks(workspace, fake_launch, monkeypatch):
+    state = ui.start_job(workspace)
+    reasons = iter(["busy", None, None, "busy again", None, None, None])
+    checks, sleeps = [], []
+
+    def blocker(devices):
+        assert devices == workspace["gpus"]
+        value = next(reasons)
+        checks.append(value)
+        return value
+
+    monkeypatch.setattr(ui, "gpu_blocker", blocker)
+    monkeypatch.setattr(ui.time, "sleep", lambda seconds: sleeps.append(seconds))
+    ui.wait_for_gpus(ui.job_directory(state["id"]), state)
+    assert len(checks) == 7
+    assert sleeps == [1] * 60  # Six intervals, ten seconds apart; reset on busy.
+
+
+def test_resume_goes_to_back_of_overlapping_queue(workspace, fake_launch, monkeypatch):
+    config, _ = ui.build_request(workspace)
+    monkeypatch.setattr(run_training, "load_experiment", lambda _: config)
+    first = ui.start_job(workspace)
+    first["status"] = "stopped"
+    ui.atomic_json(ui.job_directory(first["id"]) / "state.json", first)
+    second = ui.start_job({**workspace, "values": {**workspace["values"], "exp_name": "second"}})
+    retry = ui.resume_job({"id": first["id"]})
+    assert retry["queue_ticket"] > second["queue_ticket"] > first["queue_ticket"]
+    assert ui.earlier_job(retry) == second["exp_name"]
+    assert ui.earlier_job(second) is None
+
+
+def test_cpu_stage_runs_nice_with_single_thread_limits(tmp_path):
+    result = tmp_path / "priority.json"
+    code = (
+        "import json,os,pathlib; pathlib.Path(" + repr(str(result)) + ").write_text(json.dumps("
+        "{'nice':os.nice(0), 'threads':[os.environ[k] for k in "
+        "('OMP_NUM_THREADS','OPENBLAS_NUM_THREADS','MKL_NUM_THREADS')]}))"
+    )
+    ui.run_stage(
+        tmp_path,
+        {},
+        "CPU preparation",
+        [sys.executable, "-c", code],
+        {**os.environ, "JAX_PLATFORMS": "cpu", "CUDA_VISIBLE_DEVICES": ""},
+    )
+    value = json.loads(result.read_text())
+    assert value["nice"] >= 10
+    assert value["threads"] == ["1", "1", "1"]
+
+
+@pytest.mark.parametrize(("code", "marker", "retry"), [(75, True, True), (75, False, False), (1, True, False)])
+def test_only_explicit_pretraining_gpu_rejection_retries(tmp_path, code, marker, retry):
+    program = "import pathlib; pathlib.Path('" + str(tmp_path / "gpu-retry") + "').touch();" if marker else ""
+    program += f"raise SystemExit({code})"
+    with pytest.raises(ui.GpuBusyError if retry else RuntimeError):
+        ui.run_stage(tmp_path, {}, "训练中", [sys.executable, "-c", program], os.environ.copy())
+    if retry:
+        assert not (tmp_path / "gpu-retry").exists()
+
+
+@pytest.mark.parametrize("change", ["configuration", "checkpoint"])
+def test_queue_refuses_configuration_or_checkpoint_changes(workspace, fake_launch, monkeypatch, change):
+    config, _ = ui.build_request(workspace)
+    monkeypatch.setattr(run_training, "load_experiment", lambda _: config)
+    state = ui.start_job(workspace)
+    monkeypatch.setattr(ui, "run_stage", lambda *_: None)
+
+    def change_config(_directory, current):
+        if change == "checkpoint":
+            Path(current["checkpoint_dir"]).mkdir(parents=True)
+        else:
+            path = Path(current["config_path"])
+            path.write_text(path.read_text() + "\n# changed while waiting\n")
+
+    monkeypatch.setattr(ui, "wait_for_gpus", change_config)
+    ui.worker(state["id"])
+    assert ui.read_job(state["id"])["status"] == "failed"
+    assert ("配置被修改" if change == "configuration" else "同名 checkpoint") in ui.read_job(state["id"])["error"]
+
+
+def test_failed_resume_worker_does_not_block_later_queue(workspace, fake_launch, monkeypatch):
+    config, _ = ui.build_request(workspace)
+    monkeypatch.setattr(run_training, "load_experiment", lambda _: config)
+    first = ui.start_job(workspace)
+    first["status"] = "failed"
+    ui.atomic_json(ui.job_directory(first["id"]) / "state.json", first)
+
+    def unavailable(*_args, **_kwargs):
+        raise OSError("cannot spawn")
+
+    # Test the real wrapper on retry; fake_launch only replaced launch_worker.
+    launch = ui.launch_worker
+    monkeypatch.setattr(ui, "launch_worker", REAL_LAUNCH_WORKER)
+    monkeypatch.setattr(ui.subprocess, "Popen", unavailable)
+    with pytest.raises(OSError, match="cannot spawn"):
+        ui.resume_job({"id": first["id"]})
+    assert all(job["status"] == "failed" for job in ui.jobs())
+    monkeypatch.setattr(ui, "launch_worker", launch)
+    following = ui.start_job({**workspace, "values": {**workspace["values"], "exp_name": "following"}})
+    assert ui.earlier_job(following) is None

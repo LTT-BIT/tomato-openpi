@@ -14,7 +14,7 @@ class Element {
   querySelectorAll(tag) { return this.children.flatMap(el=>[...((el.tag===tag||(tag==='input:checked'&&el.tag==='input'&&el.checked))?[el]:[]),...el.querySelectorAll(tag)]); }
 }
 function setup() {
-  const elements=new Map(['groups-panel','flash-features','flash-timestamp','flash-correlated','flash-features-help','protocol','groups','groups-result','sampling-mode','dataset-candidates','apply-datasets','wandb-mode','auto-norm','allow-busy'].map(id=>[id,new Element('div')]));
+  const elements=new Map(['groups-panel','flash-features','flash-timestamp','flash-correlated','flash-features-help','protocol','groups','groups-result','sampling-mode','dataset-candidates','apply-datasets','wandb-mode','auto-norm'].map(id=>[id,new Element('div')]));
   elements.get('sampling-mode').value='weighted_replacement';
   const context=vm.createContext({URLSearchParams,Event:class {},location:{hash:''},document:{
     getElementById:id=>elements.get(id), createElement:tag=>new Element(tag), querySelectorAll:()=>[],
@@ -22,7 +22,7 @@ function setup() {
   const source=fs.readFileSync(path.join(__dirname,'../scripts/training_ui_web/app.js'),'utf8');
   // Load the actual form logic; startup/polling bindings are exercised by the browser.
   vm.runInContext(source.slice(0,source.indexOf("$('preview').addEventListener")),context);
-  vm.runInContext(`baseline='example'; fields.set('dataset_root',{input:{value:'/data'}});
+  vm.runInContext(`baseline='example'; protocol={}; fields.set('dataset_root',{input:{value:'/data'}});
     updatePath=()=>{}; notice=()=>{};
     addGroup({name:'A',weight:7,episodes:[99]}); addGroup({name:'B',weight:3,episodes:[]});`,context);
   return {context,elements,run:code=>vm.runInContext(code,context)};
@@ -149,38 +149,39 @@ test('pending discovered choices cannot be submitted before applying',()=>{
   assert.throws(()=>run('request()'),/应用选中数据集/);
 });
 
-test('FLASH checkboxes select independent modes and restore original assets',()=>{
+test('algorithm checkboxes remain independent across networks and output formats',()=>{
   const {run,elements}=setup();
-  run(`initial={flash_trial:'f0',action_horizon:50,asset_id:'original',dataset_root:'/data'};
+  run(`initial={flash_correlation_beta:.3,action_horizon:50,asset_id:'original',dataset_root:'/data'};
     protocol={flash:true,flash_features_available:true,action_dim:58,model_action_dim:58,action_hz:30,actions:'absolute',prompt:'Pick tomato.'};
-    flashChoice='f0';
-    for(const [key,value] of Object.entries({owner:'user',exp_name:'run01',asset_id:'original',action_horizon:'50',action_semantics:'absolute'}))fields.set(key,{input:{value,dispatchEvent(){}},type:'text'});
-    syncFlashFeatures();`);
-  assert.equal(elements.get('flash-timestamp').checked,false);
-  elements.get('flash-timestamp').checked=true;run('changeFlashFeatures()');
-  assert.equal(run('flashChoice'),'f2');
-  assert.notEqual(run("fields.get('asset_id').input.value"),'original');
-  assert.equal(run('request().values.flash_trial'),'f2');
-  elements.get('flash-correlated').checked=true;run('changeFlashFeatures()');
-  assert.equal(run('flashChoice'),'f4');
-  elements.get('flash-timestamp').checked=false;run('changeFlashFeatures()');
-  assert.equal(run('flashChoice'),'f3');
-  elements.get('flash-correlated').checked=false;run('changeFlashFeatures()');
-  assert.equal(run('flashChoice'),'f0');
-  assert.equal(run("fields.get('asset_id').input.value"),'original');
-  run("initial.flash_trial='f4';flashChoice='f4';syncFlashFeatures()");
-  assert.equal(elements.get('flash-timestamp').checked,true);
-  assert.equal(elements.get('flash-correlated').checked,true);
-  elements.get('flash-timestamp').checked=false;elements.get('flash-correlated').checked=false;run('changeFlashFeatures()');
-  assert.equal(run('flashChoice'),'f1');
+    for(const [key,value] of Object.entries({owner:'user',exp_name:'run01',asset_id:'original',action_horizon:'50',action_semantics:'absolute',network_architecture:'mamba',output_format:'pi05',prompt_mode:'stage',video_views:'4'}))fields.set(key,{input:{value,dispatchEvent(){}},type:'text'});`);
+  for(const timestamp of [false,true])for(const correlated of [false,true]){
+    elements.get('flash-timestamp').checked=timestamp;
+    elements.get('flash-correlated').checked=correlated;
+    run('changeFlashFeatures()');
+    assert.equal(run('request().values.flash_timestamp'),timestamp);
+    assert.equal(run('request().values.flash_correlation_beta'),correlated?.3:0);
+    assert.equal(elements.get('flash-timestamp').disabled,false);
+    assert.equal(elements.get('flash-correlated').disabled,false);
+    assert.match(run("fields.get('exp_name').input.value"),/mamba_pi05_absolute/);
+    assert.notEqual(run("fields.get('asset_id').input.value"),'original');
+  }
 });
 
-test('FLASH feature controls reject unsupported recipes and custom beta',()=>{
+test('T3 feature controls reject unsupported recipes',()=>{
   const {run,elements}=setup();
-  run("initial={flash_trial:'none'};protocol={flash:false,flash_features_available:false};flashChoice='none';syncFlashFeatures()");
+  run("initial={};protocol={flash:false,flash_features_available:false};syncFlashFeatures()");
   assert.equal(elements.get('flash-timestamp').disabled,true);
-  assert.throws(()=>run('changeFlashFeatures()'),/不支持/);
-  run("protocol={flash:true,flash_features_available:true};flashChoice='custom';syncFlashFeatures()");
   assert.equal(elements.get('flash-correlated').disabled,true);
   assert.throws(()=>run('changeFlashFeatures()'),/不支持/);
+});
+
+test('waiting jobs show the blocker and allow cancellation',async()=>{
+  const {run,context,elements}=setup();
+  const jobs=new Element('div');elements.set('jobs',jobs);
+  context.queue=[{id:'test',exp_name:'demo',status:'waiting_gpu',stage:'仍在使用的 GPU 3'}];
+  run("api=async()=>queue");
+  await run("refreshJobs()");
+  const [button,cancel]=jobs.children[0].children;
+  assert.match(button.children.at(-1).textContent,/排队等卡.*GPU 3/);
+  assert.equal(cancel.textContent,'取消排队');
 });
