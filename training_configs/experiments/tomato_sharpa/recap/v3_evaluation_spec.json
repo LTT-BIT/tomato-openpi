@@ -1,0 +1,17 @@
+{
+  "version": "value-v3",
+  "cpu_only": true,
+  "gamma_per_step": 0.9966666666666667,
+  "MC_bootstrap": false,
+  "lookahead_frames": 50,
+  "denominator": 9672,
+  "C": 150,
+  "early_pre_window": "advantage",
+  "eligibility": "role==dagger AND is_policy; no demonstration or human-owned frames",
+  "criterion1": {"score":"-OOF_V","label":"any human_start in the same episode in (t,t+5s]","threshold":0.70,"per_reason_primary":"each reason's future-5s positives versus the common no-human_start-in-5s negatives; other-type imminent frames excluded","per_reason_supplement":"one-vs-rest AUC also reported, with other-type imminent frames treated as negatives"},
+  "criterion2": {"score":"-raw_A","positive":"policy frames in source-clock [-5s,-50/30s) before any human_start","negative":"policy frames whose absolute nearest human_start distance exceeds 10s; episodes without human_start qualify","strict_primary":"remove positive and negative frames whose actual 50-step retained-frame reward window contains any takeover penalty","threshold":0.60,"raw_time_window_supplement":true},
+  "criterion3": {"mask":"existing Retry/Roll negative window AND DAgger is_policy","statistic":"raw_A<0 fraction","threshold":0.85},
+  "criterion4": {"statistic":"best epoch in every fold","minimum":3},
+  "units": {"times":"seconds plus nominal 30Hz frame count; source-clock gaps are not interpolated","value_and_advantage":"normalized values and values multiplied by 9672, called equivalent discounted cost frames","AUC":"dimensionless; report sample counts in frames rather than invent a frame conversion"},
+  "conditions": "default priority and top-30-percent rule computed in memory for aggregate diagnostics only; never published"
+}

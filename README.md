@@ -287,6 +287,12 @@ GitLab 自动验证目前暂停。本地代码检查命令为 `bash scripts/chec
 
 番茄 subtask A/B 数据准备工具 `openpi.subtasks.prepare` 在各模式的共享元数据完成后，为 `annotations/episode_*.json` 绑定该模式实际输出的数据哈希和新编号；原审定标签保存在 `provenance/source_annotations`，由 `source_migration` 记录上游来源及快照哈希。A/B 的 task_index/tasks 不同，标签各自校验，不得交叉复用。此步骤仅准备数据，不代表训练或实机验证完成。
 
+## RECAP 整体行为质量训练：默认 v3
+
+当前默认入口为 `training_configs/experiments/tomato_sharpa/recap/v3.json`、`policy_config.py` 和 `b32_s20000.json`。Value使用gamma=1−1/300的折扣MC、episode五折OOF、单一整体标量Head，保留v2的训练折标准化、正则化和因果输入；条件固定为已发布conditions-v3。全量缓存分片/合并/校验、Value、增量有效性检验、条件CPU复现与π¹启动驱动均已整理到 `scripts/recap_v3`。
+
+v1/v2未通过原验收，v3通过的是后续明确接受的分V组增量检验，并非所有历史检查均通过。失败原因、精确结果、输入SHA、CPU复现命令及正式batch32/20000步配置见 [RECAP第三步说明](training_configs/experiments/tomato_sharpa/recap/README.md)。此次归档不改变运行中的训练快照，不启动或重启训练；后续旧章节只用于历史复核。
+
 ## RECAP 整体行为质量训练
 
 `franka-sharpa-recap` 使用新版2秒标准LeRobot数据中已经存储的整体 `quality_label/quality_known/quality_conflict`，只训练一个标量Head。Unknown不作负样本。只读数据适配、实际VLA特征缓存（含断点续提）、质量训练、Reward/Return目标、Value回归及Advantage导出使用独立 `scripts.recap` 入口；整体优势条件已接入原生JAX/FSDP策略路径。`scripts.recap_simulation` 提供有明确样本上限的真实VLA离线链路诊断。配置、字段和验收范围见 [RECAP训练说明](training_configs/experiments/tomato_sharpa/recap/README.md)。当前未启动正式训练。

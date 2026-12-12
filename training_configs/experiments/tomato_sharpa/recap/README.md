@@ -1,8 +1,54 @@
-# Franka–Sharpa RECAP v2
+# Franka–Sharpa RECAP v3（默认入口）
 
-当前入口是 `v2.json`、`policy_v2.py` 和 `python -m scripts.recap_v2`。`auto_start=false`，没有启动正式训练。下方 v1 说明仅用于复核历史产物，不再作为 v2 的目标、缓存或策略入口。
+默认配置为 `v3.json`、`policy_config.py`、`b32_s20000.json`，正式模块为 `scripts.recap_v3`。下方 v1/v2、BCE、gamma=1 与旧 TD 配置仅供历史复核，不能作为本轮入口。本次提交只归档、CPU 复现和推送，不更新正在运行的服务器代码快照，不停止、不重启、不另开训练。`auto_start=false` 表示配置不会自动开训，不能把这个静态字段当作服务器当前训练状态。
 
-## d1bc748 审阅后：阶段映射与五折交叉拟合（当前规则）
+## 第三步：从全量缓存到条件发布
+
+349 条、1,236,503 帧（209 条示范 + 140 条 DAgger），统一30Hz。π⁰为 in_hand204_b_crop full-FT 15000，沿用它的 crop、delta_v3、58维顺序和 norm。全量特征提取最终使用 batch24、每卡8个单线程CPU预处理worker、6张 NVIDIA RTX PRO 5000 72GB Blackwell；float32缓存为2048维VLA前缀+58维state。分片按整episode分配，合并按冻结清单的UID/帧号/时间戳回到原序，校验重复、缺失、有限值、SHA、逐行与分片相等及源文件不变。已发布缓存不重写。
+
+| 固定输入 | SHA256 |
+|---|---|
+| conditions-v3/frames.parquet | `cc70887248a02979773d4e09ac21c17c84503183e03eae320bcc2305e8507364` |
+| 全量 features.npy | `d5148ebe6c55c965168205b44b3cb71dc570ffa1decff370f45d2ccbefefa437` |
+| π⁰ norm_stats.json | `a623ccc815822fe086d66e8c2ce6f65d0f948189bb28ca49fb875506e95f5386` |
+| Value因果覆盖537帧 features.npy | `1b32c1928848296d8700bc52d963a3a66da82b39ed4c221348458893217997c0` |
+
+**v1不采用**：无折扣MC的远期回报尺度大，50帧成对误差差分std为0.04363，超过0.0052的50帧步进尺度和0.0155的接管成本尺度，原始A易被误差主导。**v2不采用**：加入标准化、正则化及因果输入仍不足，普通策略帧A的std为0.04710（要求<0.0155），Retry/Roll负窗口原始A为负仅65.67%（要求≥85%），原预先声明的固定窗口预警检验也未全部通过。历史记录见 `v3_acceptance.json`，不删除失败结果。
+
+**v3的训练变化是折扣MC目标**：gamma=1−1/300，有效时域约300帧/10秒；`G[t]=reward[t]+gamma*G[t+1]`，真实成功终点后续为0，不bootstrap。每步成本、接管成本C=150和归一化分母9672不变。Advantage相应为 `A[t]=sum(gamma**k*r[t+k], k=0..49)+gamma**50*V[t+50]-V[t]`，尾部截断到episode末尾，不跨episode。
+
+保持单一整体标量Head，离线episode五折OOF，不做五头平均。每折输入：2106维基础特征按该折训练集mean/std标准化（std下限1e-6），再接6维因果输入（保留帧计时/9672 + 五类阶段one-hot，含UNKNOWN），2112→256→1。只用当前/过去阶段；开头537个空阶段不能用未来首个阶段，Value前缀改用 `Current task stage is unknown` 重新编码的只读覆盖层；基础缓存不变。策略仍遵循已审阅的阶段填补规则。禁止加入最终episode长度、未来接管、最终进度或标签作为Value输入。
+
+Huber、AdamW(lr=1e-4/3, weight_decay=.01)、隐藏层GELU后dropout=.2；batch256中64个近接管/人工帧、192个其余训练帧；验证按自然分布，patience10、min_delta1e-6、max_epochs100。外折只生成OOF，不参与早停。五折均训练14轮、最佳第4轮。合并OOF MAE=0.0028794、RMSE=0.0041838；成对残差std=0.0028246，接管附近std=0.0033849，均低于0.0052与0.0155。这些是冻结349条数据上的OOF结果，不是机器人闭环成功率。
+
+**明确验收边界**：v3的初始四项检查并非全部通过：未来5秒接管的−V AUC=0.78544、Retry/Roll原始A为负90.46%、最佳轮次检查通过；但旧的独立−A预警AUC=0.44431，未达到0.60。不能把 `diagnostics/report.json` 的 `all_checks_pass=false` 改成true。随后用户确认的增量检验排除包含接管惩罚或端点已越过下次接管的窗口，在V(t)十个等频组内用−A预测(t+50,t+200]的human_start：431,159个合格策略帧，按正样本数加权AUC=0.6118617≥0.60，10/10组AUC>0.5（要求至少8组）。Early=0.65860、Retry=0.61029；精确值及定义见 `v3_acceptance.json`。条件发布使用的是这份增量检验的放行证明。
+
+条件规则保持：示范/人工强制正，Retry/Roll已有2秒负窗口强制负，其余有效策略帧按A前30%为正；stage_filled等例外始终无条件。发布共886,753正、323,368负、26,382无条件；其中Retry/Roll强制负12,438。没有改变原始local01字段或动作监督。
+
+## 仓库入口与复现
+
+以下是需要显式运行的命令示例，本次归档不执行训练或重提取。输出均指向**全新版本目录**，原始数据、已发布目录及正在运行快照只读。Python环境复用服务器已固定的pi05公共环境；模块根需加入PYTHONPATH。`RECAP_RUNTIME_ROOT` 默认为 `/home/mengxiang/workspace/training_runtimes`。
+
+1. 全量特征：设置 `RECAP_FEATURE_RUN_DIR=<全新目录>`、`RECAP_FEATURE_SHARDS=6`、`RECAP_INPUTS=<冻结experience>`；运行 `python -m scripts.recap_v3.features.runner prepare`。为每个rank显式分配一张空闲GPU，运行 `python -m scripts.recap_v3.features.runner extract --batch 24 --rank <rank>`；每个GPU仅用原Dataset/编码器，保留resume-mask已提交行。全部分片完成后，CPU执行 `python -m scripts.recap_v3.features.merge`。独立只读核验：`python -m scripts.recap_v3.features.verify --cache <cache> --inputs <experience>`。运行使用不可变代码快照；无.git的快照需设置 `RECAP_SOURCE_COMMIT=<归档提交号>`。源码指纹变化时拒绝续提或合并。
+2. Value：`RECAP_VALUE_DIR=<全新value目录> JAX_PLATFORMS=cpu CUDA_VISIBLE_DEVICES= python -m scripts.recap_v3.value.prepare`；读取冻结experience/已发布缓存，复用历史value-v2因果覆盖层。然后保持相同环境，对fold0..4逐一运行 `python -m scripts.recap_v3.value.train_fold --fold <fold>`；完成后 `python -m scripts.recap_v3.value.merge_predictions`、`python -m scripts.recap_v3.value.evaluate`。不依赖临时目录里的Python代码；历史清单和复核结果仍为只读输入。
+3. 增量检验：`RECAP_VALUE_DIR=<value目录> RECAP_VALIDITY_DIR=<全新检验目录> JAX_PLATFORMS=cpu CUDA_VISIBLE_DEVICES= python -m scripts.recap_v3.incremental_validity`。原来的独立预警结果与后续增量验收分别保留。
+4. 复现已发布conditions-v3（不重新拟合）：`JAX_PLATFORMS=cpu CUDA_VISIBLE_DEVICES= python -m scripts.recap_v3.publish_conditions --output <全新目录>`。读取冻结v3输入、OOF预测、增量放行证明及norm；重新计算A/百分位/条件，按原PyArrow顺序、类型与zstd写帧表。输出frames SHA必须与上表一致；发布者代码SHA和新manifest允许变化，不冒充旧manifest。精确文件复现需沿用原pi05环境中的PyArrow版本。禁止输出到现有conditions-v3。
+
+## π¹正式训练配置归档
+
+`policy_config.py` 默认读取conditions-v3，严格验证帧表/manifest SHA；基础权重和norm沿用π⁰，由 `StrictFullftLoRALoader`逐叶检查，禁止随机补基础参数。仅VLM rank16与action expert rank32 LoRA更新，vision及所有projection冻结；条件句训练时30%丢弃，推理固定positive、不开CFG。flow matching动作监督仅由逐维action_mask × 逐步有效horizon决定，无known或条件门控。
+
+`b32_s20000.json`：global batch32、默认FSDP8（可按原入口8/4/2卡分摊）、32个CPU loader worker、20,000步；全349条逐帧均匀epoch_shuffle，data_seed42001，不设来源比例。总消费640,000个互不重复起点，约全量51.76%，不是完整一轮。lr warmup1000、peak2.5e-5、decay_steps30000、decay_lr2.5e-6；AdamW b1=.9/b2=.95/eps1e-8/weight_decay1e-10，梯度裁剪1。动作块50步，execute_steps15只作部署记录。每完成2500步保存并保留2500..20000，W&B offline，checkpoint位于本人home工程的checkpoints下，不写临时任务目录。
+
+`RECAP_POLICY_RUN_DIR=<全新job目录>` 指向运行状态而非代码。先创建新job并显式运行CPU loader测量 `python -m scripts.recap_v3.policy.decode`，再由用户授权执行 `python -m scripts.recap_v3.policy.launch smoke --execute`。smoke检查仅LoRA变化、保存恢复及下一批一致性；通过后仍需显式 `formal --execute`，没有自动gate/排队。新源码不能直接接管当前b32_s20000或复用它的进程。归档配置与当前运行快照并存，不回写服务器共享checkout。
+
+---
+
+# 历史：Franka–Sharpa RECAP v2
+
+历史 v2 入口是 `v2.json`、`policy_v2.py` 和 `python -m scripts.recap_v2`。`auto_start=false`，没有启动正式训练。下方 v1 说明仅用于复核历史产物，不再作为 v2 的目标、缓存或策略入口。
+
+## d1bc748 审阅后：阶段映射与五折交叉拟合（历史 v2 规则）
 
 DAgger不读取task_prompt作为训练指令，按只读 `value/episode_value_index.parquet` 中的 recorded_stage、UID、帧号及源时间戳严格关联；映射表在v2.json。pickup→grasps/lifts，harvest_1/harvest_2→picks tomatoes，adjust_in_hand→adjusts，return_stem→returns，与209条示范已审核阶段指令集合必须完全一致。Value缓存与策略都只消费新experience的 `stage_prompt`，旧task_prompt产物禁止作为入口。
 

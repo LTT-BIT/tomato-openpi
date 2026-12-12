@@ -1,0 +1,24 @@
+{
+  "source_commit": "4bf2ff943dfefb26384e2c68d1f9fc3698d2fa65",
+  "imported_runtime_script_sha256": {
+    "value-v3/common.py": "2af0c74628b02192451435a6f05d41b85507c477062e46cbbaf02259cf203461",
+    "value-v3/prepare.py": "87ac36805521203458004f8fc2055735b7cc610d4b0712872c30685e88dcae98",
+    "value-v3/train_fold.py": "f448f698e386b0b9f0c72253778395506afdc6771cb5a786beffdef337f5735d",
+    "value-v3/merge_predictions.py": "2c5a04033bf78c8f03f9e88590551a6fd2f86e1285ee51fc05b772f7c6018625",
+    "value-v3/evaluate.py": "da9e5df8b4686bcb0388f522b4262e95adae689122c4135983928a35894a69f1",
+    "value-v2/causal_overlay.py": "812d0e1ca53c3008806ccbe3f14215de98c694a8a3c31dda623d170b0016aef1",
+    "value-v3-incremental-validity/analyze.py": "4b12f101348ead3000a5ccee0991b5029e0b7819a598754594fae216deaf9d17",
+    "recap_pi1_preflight_4bf2ff9_20261211/publish.py": "6074e9680e1b5e144fb55f84ce7da43280538103c44199157164012f10e41afd",
+    "recap_full_4bf2ff9_20261211_29_resume6/runner.py": "2a3a6bad2725fe5d989de60321073333be02d7fe2ff08f145d10e295aaf1aef8",
+    "recap_full_4bf2ff9_20261211_28/merge.py": "a39f5409ffdf37aac03485cf4feb921a12a9223792cbd6d5cae2e99f070710a3",
+    "b32_s20000/metrics_step.py": "59cbb5e5c37e370b45d7bd209b7f82755a1d25c637368c45c60983cef9a97b48",
+    "b32_s20000/inputs32.py": "795c2b5cf90fdf0b2f59aa2b3ef2af0a4b1f7fcae3bed3b243437136a67e024b",
+    "b32_s20000/train32.py": "0c1cce457b135895dd1dcc74b66caf77330d8f832816f8a71d3a7ea2e9a337c0",
+    "b32_s20000/decode.py": "26c8b0c402084a9be07e9b93c3b71a3620241d8c504b2efcb1f9cbe718a6092d",
+    "b32_s20000/report32.py": "7a12a85577493a54bc9fe4134c488db48b05e57bbccf7a96a20b1007dacf1073",
+    "b32_s20000/gate.py": "f108c66ff323100134198349a079c82ad79e2f77b325f17f4b4fecfda3749884",
+    "b32_s20000/launch.py": "ae563b615ba1448178c628f195e00a9df97499a629ef8e94f54b1b69d96252f6",
+    "b32_s20000/common32.py": "d2d31e041d3ea9b7294aedfc054b39152c20ca70e4e106b5534c597243d06c4e"
+  },
+  "relocation": "Paths and imports adapted to repository modules; scientific computations preserved. Existing runtime snapshots are untouched."
+}
