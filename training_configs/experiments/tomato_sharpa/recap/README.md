@@ -86,6 +86,8 @@ N=50 仅用于 `A=sum(reward[t:t+50])+V(t+50)-V(t)`；到真实终点取剩余 r
 
 ## 准备、检查与后续顺序
 
+> 2026-12-14 清理：v2 已被 v3 取代，下面第2、3步的 `recap_v2_audit`、`recap_v2_cpu_smoke` 已删除，需要时从 793800e 取回。
+
 1. `python -m scripts.recap_v2 prepare --config training_configs/experiments/tomato_sharpa/recap/v2.json --output <全新experience目录>`：纯CPU生成MC目标及Advantage窗口索引，Value/条件保持null。
 2. `python -m scripts.recap_v2_audit --demo-manifest <冻结清单> --local-root <Local2s> --experience <experience目录> --output <全新audit目录>`：输出report.json与140条逐条dagger_masks.csv。
 3. `JAX_PLATFORMS=cpu CUDA_VISIBLE_DEVICES= python -m scripts.recap_v2_cpu_smoke --inputs <experience> --output <新smoke目录> --check-weights`：真实LeRobot/预处理与CPU权重检查；Head smoke使用明确标记的零前缀，不是实际VLA特征或正式Value训练。

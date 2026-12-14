@@ -1,3 +1,5 @@
+> 2026-12-14 清理：本文件提到的 ROI／裁剪一次性脚本（`prepare_tomato100_*_crops`、`audit_tomato*`、`benchmark_tomato*`、`train_tomato_roi_*`、`check_tomato_ab`、`train_tomato_phase_agent` 等 28 个）已从 `franka-sharpa-recap` 分支删除；复做请切到 `tomato-subtask-policy` 分支，那里保留完整脚本。
+
 ## 204条三路RGB＋相同subtask对照
 
 用户于2026-11-20授权排在当前四路B训练之后自动运行。`in_hand204_b_three_rgb`使用同204条及逐帧subtask、state/action；模型原三路RGB（cam0全局、cam2左腕、cam1右腕），768视觉token、文本上限256、58D state、50×58动作。仅去掉第四路视觉，阶段prompt/采样/种子/归一化数值/Delta语义与超参数保持一致；batch256/FSDP8/20000步/每5000保存且保留/offline，从pi05_base重新训练。
