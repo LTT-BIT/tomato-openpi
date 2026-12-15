@@ -602,9 +602,9 @@ def prepare_input_environment(config):
     else:
         os.environ.pop("PI05_INPUT_EXECUTION_MIGRATION", None)
         cache = None
-        if (
-            metadata.get("subtask_variant") == "in_hand_b_coarse" or metadata.get("task_profile") == "truss_in_hand"
-        ) and (isinstance(config.data.base_config, CurrentRgbView)):
+        if metadata.get("subtask_variant") == "in_hand_b_coarse" or (
+            metadata.get("task_profile") == "truss_in_hand" and isinstance(config.data.base_config, CurrentRgbView)
+        ):
             root = os.environ.get("PI05_RGB_FRAME_CACHE") or metadata.get("rgb_frame_cache")
             if root and (Path(root).expanduser() / "manifest.json").is_file():
                 cache = Path(root).expanduser().resolve()
