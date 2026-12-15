@@ -105,6 +105,10 @@ class DataConfig:
     # before the data is normalized. See `model.Observation` and `model.Actions` to learn about the
     # normalized data.
     data_transforms: _transforms.Group = dataclasses.field(default_factory=_transforms.Group)
+    # Optional train-only image augmentations applied in the training DataLoader after
+    # vector normalization and before model_transforms (so raw string prompts and uint8
+    # images are still available, while norm_provenance and deployment inference stay untouched).
+    train_image_transforms: _transforms.Group = dataclasses.field(default_factory=_transforms.Group)
     # Model specific transforms. Will be applied after the data is normalized.
     model_transforms: _transforms.Group = dataclasses.field(default_factory=_transforms.Group)
     # If true, will use quantile normalization. Otherwise, normal z-score normalization will be used.
