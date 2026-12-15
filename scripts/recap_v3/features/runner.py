@@ -197,7 +197,7 @@ def extract(args):
     import flax.nnx as nnx
     from openpi.models.model import restore_params, Observation
     from openpi.models.recap_value import encode_observation
-    from openpi.training.recap_features import checkpoint_identity
+    from openpi.training.recap import checkpoint_identity
 
     assert len(jax.devices()) == 1 and jax.devices()[0].platform == "gpu"
     assert code_hash() == read(BASE / "preflight.json")["code_sha256"]

@@ -304,10 +304,6 @@ def create_torch_dataset(
         from openpi.training.recap_experience_policy import ExperienceDataset
 
         return ExperienceDataset(data_config, model_config)
-    if getattr(data_config, "recap_policy", False):
-        from openpi.training.recap_policy import RecapPolicyDataset
-
-        return RecapPolicyDataset(data_config, model_config)
     if getattr(data_config, "dagger_bc", False):
         from openpi.training.dagger_bc import BcDataset
 
@@ -455,10 +451,6 @@ def transform_dataset(dataset: Dataset, data_config: _config.DataConfig, *, skip
         if skip_norm_stats:
             raise ValueError("Experience uses checkpoint-owned norm stats")
         return dataset
-    if getattr(data_config, "recap_policy", False):
-        if skip_norm_stats:
-            raise ValueError("RECAP policy batches bind explicit normalization")
-        return dataset  # Owns shared strict tokenization, normalization and masks.
     norm_stats = {}
     if data_config.repo_id != "fake" and not skip_norm_stats:
         if data_config.norm_stats is None:
@@ -475,17 +467,9 @@ def transform_dataset(dataset: Dataset, data_config: _config.DataConfig, *, skip
         *data_config.model_transforms.inputs,
     ]
     if data_config.recap_local:
-        from openpi.training.local_recap import AdvantageCondition
         from openpi.training.local_recap import PreserveLocalSupervision
 
-        conditioner = None
-        if data_config.recap_advantage_root:
-            conditioner = AdvantageCondition(
-                data_config.lerobot_datasets[0].root,
-                data_config.recap_advantage_root,
-                data_config.recap_advantage_metadata_sha256,
-            )
-        return TransformedDataset(dataset, [PreserveLocalSupervision(_transforms.compose(pipeline), conditioner)])
+        return TransformedDataset(dataset, [PreserveLocalSupervision(_transforms.compose(pipeline))])
     if getattr(data_config, "dagger_bc", False):
         from openpi.training.dagger_bc import PreserveSupervision
 

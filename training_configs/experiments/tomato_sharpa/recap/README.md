@@ -1,3 +1,5 @@
+> 2026-12-15 清理：RECAP v1（单头 TD、全局反馈、`recap_head`／`recap_inputs`／`recap_features`／`recap_dataset`／`recap_policy`、`scripts.recap*` 五个 v1 入口、`policy.py`、`v1.json`、`formal_2s.json`）已删除，需要时从 e4a17c2 取回。`checkpoint_identity` 移到 `openpi.training.recap`，计算方法不变。v2 的 experience／价值代码是 v3 的底座，保留。
+
 # Franka–Sharpa RECAP v3（默认入口）
 
 默认配置为 `v3.json`、`policy_config.py`、`b32_s20000.json`，正式模块为 `scripts.recap_v3`。下方 v1/v2、BCE、gamma=1 与旧 TD 配置仅供历史复核，不能作为本轮入口。本次提交只归档、CPU 复现和推送，不更新正在运行的服务器代码快照，不停止、不重启、不另开训练。`auto_start=false` 表示配置不会自动开训，不能把这个静态字段当作服务器当前训练状态。

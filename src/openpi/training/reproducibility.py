@@ -96,7 +96,7 @@ def _code_inventory(config, *, root: pathlib.Path | None = None) -> dict[str, st
 
 
 def _source_identity(data_config: _config.DataConfig, source: Any) -> tuple[dict, np.ndarray]:
-    if data_config.recap_experience_root or getattr(data_config, "dagger_bc", False) or getattr(data_config, "recap_policy", False):
+    if data_config.recap_experience_root or getattr(data_config, "dagger_bc", False):
         return source.source_identity()
     if data_config.repo_id == "fake":
         size = len(source)
@@ -144,16 +144,6 @@ def _source_identity(data_config: _config.DataConfig, source: Any) -> tuple[dict
 
     return {
         **({"task_view": view_identity} if view_identity is not None else {}),
-        **(
-            {
-                "recap_advantage_metadata_sha256": data_config.recap_advantage_metadata_sha256,
-                "recap_advantage_payload_sha256": file_sha256(
-                    pathlib.Path(data_config.recap_advantage_root) / "advantage.parquet"
-                ),
-            }
-            if data_config.recap_advantage_root
-            else {}
-        ),
         "repo_id": spec.repo_id,
         "frames": len(source),
         "episodes": info["total_episodes"],

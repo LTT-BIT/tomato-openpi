@@ -92,21 +92,3 @@ def read_td(table, config):
         if not equal:
             raise ValueError(f"TD trajectory proof differs: {name}")
     return expected
-
-
-def td_metrics(plan, values, labels, mask):
-    """Held-out Bellman residuals, with separate signed-feedback contexts."""
-    values, labels, mask = np.asarray(values, float), np.asarray(labels, float), np.asarray(mask, bool)
-    target = targets_from_values(plan, values)
-    error = np.abs(target - values)
-    result = {}
-    for name, context in [("all", np.ones(len(mask), bool)), ("negative", labels == 0), ("positive", labels == 1)]:
-        ids = mask & plan.valid & context
-        if not ids.any():
-            raise ValueError(f"No held-out TD {name} samples")
-        result[name] = {
-            "samples": int(ids.sum()),
-            "mae": float(error[ids].mean()),
-            "zero_value_baseline_mae": float(np.abs(plan.reward_return[ids]).mean()),
-        }
-    return result

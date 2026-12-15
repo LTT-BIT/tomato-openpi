@@ -136,8 +136,6 @@ class DataConfig:
     recap_experience_root: str = ""
     recap_experience_manifest_sha256: str = ""
     recap_local: bool = False
-    recap_advantage_root: str = ""
-    recap_advantage_metadata_sha256: str = ""
 
     # Only used for RLDS data loader (ie currently only used for DROID).
     rlds_data_dir: str | None = None

@@ -283,7 +283,7 @@ class StrictFullftLoRALoader:
     expected_sha256: str
 
     def load(self, params):
-        from openpi.training.recap_features import checkpoint_identity
+        from openpi.training.recap import checkpoint_identity
 
         if checkpoint_identity(self.params_path) != self.expected_sha256:
             raise ValueError("Policy base differs from the Value feature backbone")

@@ -72,7 +72,7 @@ def extract(inputs, output, *, batch_size=8, approved=False):
             raise ValueError("Nonfinite VLA features")
         features.flush()
         print(json.dumps({"completed": start + n, "total": len(dataset)}), flush=True)
-    from openpi.training.recap_features import checkpoint_identity
+    from openpi.training.recap import checkpoint_identity
 
     manifest = {
         "schema": "recap-experience-features-v2",
