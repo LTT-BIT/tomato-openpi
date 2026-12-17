@@ -15,7 +15,7 @@ class Element {
   querySelectorAll(tag) { return this.children.flatMap(el=>[...((el.tag===tag||(tag==='input:checked'&&el.tag==='input'&&el.checked))?[el]:[]),...el.querySelectorAll(tag)]); }
 }
 function setup() {
-  const elements=new Map(['groups','groups-result','sampling-mode','dataset-candidates','apply-datasets','wandb-mode','auto-norm','allow-busy'].map(id=>[id,new Element('div')]));
+  const elements=new Map(['groups','groups-result','sampling-mode','dataset-candidates','apply-datasets','wandb-mode','auto-norm','queue-help'].map(id=>[id,new Element('div')]));
   elements.get('sampling-mode').value='weighted_replacement';
   elements.get('sampling-mode').append(Object.assign(new Element('option'),{value:'weighted_replacement'}));
   const context=vm.createContext({URLSearchParams,Event:class {},location:{hash:''},document:{
@@ -214,4 +214,15 @@ test('T3 on the ordinary form preserves selected roots, RTC and group weights',(
   assert.equal(run("fields.get('dataset_root').input.value"),'/different location\n/other/source');
   assert.equal(run('JSON.stringify(groupInputs())'),before);
   assert.equal(elements.get('sampling-mode').value,'weighted_replacement');
+});
+
+test('waiting jobs show the blocker and allow cancellation',async()=>{
+  const {run,context,elements}=setup();
+  const jobs=new Element('div');elements.set('jobs',jobs);
+  context.queue=[{id:'test',exp_name:'demo',status:'waiting_gpu',stage:'仍在使用的 GPU 3'}];
+  run("api=async()=>queue");
+  await run("refreshJobs()");
+  const [button,cancel]=jobs.children[0].children;
+  assert.match(button.children.at(-1).textContent,/排队等卡.*GPU 3/);
+  assert.equal(cancel.textContent,'取消排队');
 });
