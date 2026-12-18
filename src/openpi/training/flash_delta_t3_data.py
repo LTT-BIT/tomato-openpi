@@ -66,13 +66,9 @@ def load(model):
             "history_reg_lambda": model.history_reg_lambda,
         }
     )
-    if not actions:
-        if "coefficient_layout" in meta or model.flash_representation != "U6":
-            expected["coefficient_layout"] = model.layout.contract()
-        else:
-            manifest = json.loads((directory / "flash_manifest.json").read_text())
-            if manifest["contract"].get("version") != 3 or manifest["contract"].get("K") != 6:
-                raise ValueError("Missing FLASH coefficient layout")
+    legacy_u6 = not actions and model.flash_representation == "U6" and "coefficient_layout" not in meta
+    if not actions and not legacy_u6:
+        expected["coefficient_layout"] = model.layout.contract()
     if (
         any(meta.get(k) != v for k, v in expected.items())
         or not model.t3_sha256
@@ -84,6 +80,11 @@ def load(model):
         directory / "flash_seal.json"
     ):
         raise ValueError("FLASH T3 normalization/split binding mismatch")
+    if legacy_u6:
+        manifest = json.loads((directory / "flash_manifest.json").read_text())
+        contract = manifest["contract"]
+        if contract.get("version") != 3 or contract.get("K") != 6 or "coefficient_layout" in contract:
+            raise ValueError("Missing FLASH coefficient layout")
     with np.load(directory / "flash_t3.npz", allow_pickle=False) as bundle:
         arrays = {k: bundle[k].copy() for k in bundle.files}
     horizon = 50 if actions else 54
