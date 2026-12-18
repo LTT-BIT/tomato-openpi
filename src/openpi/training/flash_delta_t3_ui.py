@@ -12,6 +12,7 @@ from openpi.models.pi0_flash_mamba import HybridConfig
 from openpi.models.pi0_flash_mamba import HybridWeightLoader
 from openpi.shared.flash_delta_t3 import ACTION_VERSION
 from openpi.shared.flash_delta_t3 import VERSION
+from openpi.shared.flash_representation import LEGACY_OPTIONS
 from openpi.training.weight_loaders import PartialCheckpointWeightLoader
 
 
@@ -41,6 +42,7 @@ def configure(
     asset_id,
     network_architecture=None,
     output_format=None,
+    coefficient_options=None,
 ):
     current_network = getattr(config.model, "network_architecture", "transformer")
     current_output = getattr(config.model, "output_format", "flash")
@@ -58,15 +60,24 @@ def configure(
         raise ValueError("FLASH requires absolute/delta and a boolean time normalization option")
     if isinstance(beta, bool) or not isinstance(beta, int | float) or not math.isfinite(beta) or not 0 <= beta < 1:
         raise ValueError("FLASH correlation beta must be finite and in [0,1)")
-    if selected == options(config) and network == current_network and output == current_output:
+    previous = config.model.flash_options()
+    coefficients = {**previous, **(coefficient_options or {})} if output == "flash" else LEGACY_OPTIONS
+    same_stats = (
+        selected == options(config)
+        and network == current_network
+        and output == current_output
+        and coefficients["flash_representation"] == previous["flash_representation"]
+    )
+    if same_stats and coefficients == previous and all(type(v) is not bool for v in coefficients.values()):
         return config
     if not available(config):
         raise ValueError("独立算法选项仅支持30Hz FLASH全参")
-    if asset_id == config.data.assets.asset_id:
+    if not same_stats and asset_id == config.data.assets.asset_id:
         raise ValueError("切换FLASH动作表示或算法必须使用新的 asset_id")
     if type(config.weight_loader) not in (PartialCheckpointWeightLoader, FlashDeltaT3WeightLoader, HybridWeightLoader):
         raise ValueError("切换FLASH算法需要显式定义与基础权重匹配的加载器")
     args = {f.name: getattr(config.model, f.name) for f in fields(Pi0FlashConfig)}
+    args.update(**coefficients, poly_degree=None)
     metadata = {k: v for k, v in config.policy_metadata.items() if k != "flash_t3_version"}
     if network != "transformer" or output != "flash":
         extra = {
@@ -109,11 +120,20 @@ def configure(
         metadata["flash_t3_version"] = VERSION
     metadata["training_action_semantics"] = "delta_arms_absolute_hands" if action_semantics == "delta" else "absolute"
     label = f"{network}_{output}_{action_semantics}_t{int(flash_timestamp)}_b{beta:g}".replace(".", "p")
+    metadata["K"] = model.poly_degree if output == "flash" else None
+    template = config.name.removesuffix("_h6_12_fullft_v2")
+    if template != config.name:
+        template += "_fullft_v2"
+    if output == "flash" and (coefficients != LEGACY_OPTIONS or template != config.name):
+        metadata["flash_layout"] = model.layout.contract()
+        label += "_" + model.flash_representation.lower()
+    else:
+        metadata.pop("flash_layout", None)
     return replace(
         config,
         model=model,
         weight_loader=loader,
-        name=f"{config.name}_{label}",
+        name=config.name if same_stats else f"{template}_{label}",
         policy_metadata=metadata,
         freeze_filter=model.get_freeze_filter(),
     )

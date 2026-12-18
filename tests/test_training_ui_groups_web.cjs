@@ -14,7 +14,7 @@ class Element {
   querySelectorAll(tag) { return this.children.flatMap(el=>[...((el.tag===tag||(tag==='input:checked'&&el.tag==='input'&&el.checked))?[el]:[]),...el.querySelectorAll(tag)]); }
 }
 function setup() {
-  const elements=new Map(['groups-panel','flash-features','flash-timestamp','flash-correlated','flash-features-help','protocol','groups','groups-result','sampling-mode','dataset-candidates','apply-datasets','wandb-mode','auto-norm'].map(id=>[id,new Element('div')]));
+  const elements=new Map(['groups-panel','flash-polynomial','coefficient-help','flash-features','flash-timestamp','flash-correlated','flash-features-help','protocol','groups','groups-result','sampling-mode','dataset-candidates','apply-datasets','wandb-mode','auto-norm'].map(id=>[id,new Element('div')]));
   elements.get('sampling-mode').value='weighted_replacement';
   const context=vm.createContext({URLSearchParams,Event:class {},location:{hash:''},document:{
     getElementById:id=>elements.get(id), createElement:tag=>new Element(tag), querySelectorAll:()=>[],
@@ -184,4 +184,27 @@ test('waiting jobs show the blocker and allow cancellation',async()=>{
   const [button,cancel]=jobs.children[0].children;
   assert.match(button.children.at(-1).textContent,/排队等卡.*GPU 3/);
   assert.equal(cancel.textContent,'取消排队');
+});
+
+test('FLASH coefficient choices, statistics identity, and pi05 isolation',()=>{
+  const {run,elements}=setup();
+  run(`initial={flash_correlation_beta:0,dataset_root:'/data'};
+    $('sampling-mode').value='epoch_shuffle';
+    protocol={flash:true,flash_features_available:true};
+    for(const [key,value] of Object.entries({owner:'user',exp_name:'run01',asset_id:'keep',action_semantics:'absolute',network_architecture:'mamba',output_format:'flash',prompt_mode:'stage',video_views:'4',flash_representation:'H6_12',flash_loss_reduction:'group_balanced',flash_arm_loss_weight:'0.3',flash_hand_loss_weight:'0.7'}))
+      fields.set(key,{input:{value,dispatchEvent(){}},type:key.endsWith('_weight')?'float':'text'});
+    changeFlashFeatures(true);`);
+  assert.equal(run('request().values.flash_arm_loss_weight'),.3);
+  assert.equal(run('request().values.asset_id'),'keep');
+  assert.match(elements.get('flash-features-help').textContent,/670维/);
+  run("fields.get('flash_loss_reduction').input.value='valid_mean';changeFlashFeatures(true)");
+  assert.equal(run("fields.get('flash_hand_loss_weight').input.disabled"),true);
+  assert.equal(run('request().values.asset_id'),'keep');
+  run("fields.get('flash_representation').input.value='U12';changeFlashFeatures()");
+  assert.match(elements.get('flash-features-help').textContent,/754维/);
+  assert.match(run('request().values.asset_id'),/_u12_/);
+  run("fields.get('output_format').input.value='pi05';changeFlashFeatures()");
+  assert.equal(run('request().values.flash_representation'),undefined);
+  assert.equal(run("fields.get('flash_loss_reduction').input.disabled"),true);
+  assert.match(elements.get('flash-features-help').textContent,/2900维/);
 });

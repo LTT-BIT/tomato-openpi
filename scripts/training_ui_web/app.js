@@ -12,6 +12,7 @@ const definitions = {
   identity: [['owner','配置负责人','text'],['exp_name','实验名称','text']],
   data: [['dataset_root','数据集目录（每行一个，可先添加父目录再识别）','paths'],['repo_id','数据集 repo_id','text'],['dataset_version','数据版本','text'],['sources','数据来源（每行一项）','lines'],['assets_dir','归一化统计父目录','path'],['asset_id','统计名称 asset_id','text']],
   algorithm: [['network_architecture','动作专家网络','network-architecture'],['output_format','模型预测格式','output-format'],['prompt_mode','Prompt 选择','prompt-mode'],['global_prompt','整体英文 Prompt（切回单一模式时保留）','text'],['video_views','图像输入','video-views'],['action_semantics','动作表示','action-semantics']],
+  coefficient: [['flash_representation','多项式表示','representation'],['flash_loss_reduction','系数损失聚合','reduction'],['flash_arm_loss_weight','双臂损失权重','float'],['flash_hand_loss_weight','双手损失权重','float']],
   train: [['batch_size','全局 batch size','int'],['num_train_steps','训练步数','int'],['peak_lr','峰值学习率','float'],['decay_lr','末尾学习率','float'],['warmup_steps','Warmup 步数','int'],['decay_steps','学习率衰减步数','int'],['num_workers','数据 workers','int'],['fsdp_devices','FSDP 分片数','int'],['action_horizon','动作 horizon','int'],['rtc_max_delay','Train RTC 最大延迟（动作步，0=关闭）','int']],
   advanced: [['log_interval','日志间隔','int'],['save_interval','权重保存间隔','int'],['keep_period','长期保留间隔（空=关闭）','optional-int'],['seed','总 seed','int'],['model_seed','模型 seed','int'],['data_seed','采样 seed','int'],['augmentation_seed','增强 seed','int'],['weight_decay','Weight decay','float'],['clip_gradient_norm','梯度裁剪','float'],['save_before_step','分阶段保存切换步数','int'],['save_steps_before','切换前保存步数（逗号分隔）','ints'],['save_interval_after','切换后保存间隔','int']],
   runtime: [['weight_path','基础权重 params 路径 / URL','path'],['project_name','W&B 项目','text'],['stats_batch_size','统计计算 batch size','int']],
@@ -39,10 +40,28 @@ function updatePath(){
 function independentStats(){const suffix=fields.get('action_semantics').input.value==='delta'?'_delta':'';fields.get('asset_id').input.value='ui_'+fields.get('owner').input.value+'_'+fields.get('exp_name').input.value+suffix;fields.get('asset_id').input.dispatchEvent(new Event('input'));}
 function addField(container, definition, value, original) {
   const [key,label,type]=definition; const wrapper=node('label',label,(['path','paths','lines'].includes(type))?'full':'');
-  const input=document.createElement(['lines','paths'].includes(type)?'textarea':['action-semantics','prompt-mode','video-views','network-architecture','output-format'].includes(type)?'select':'input');input.id='field-'+key;input.name=key;
+  const input=document.createElement(['lines','paths'].includes(type)?'textarea':['action-semantics','prompt-mode','video-views','network-architecture','output-format','representation','reduction'].includes(type)?'select':'input');input.id='field-'+key;input.name=key;
   if(type==='network-architecture'||type==='output-format'){
-    const options=type==='network-architecture'?[['transformer','Transformer'],['mamba','Mamba-3（JAX）']]:[['flash','FLASH：7个系数重建50步动作'],['pi05','π0.5：直接预测50步动作']];
+    const options=type==='network-architecture'?[['transformer','Transformer'],['mamba','Mamba-3（JAX）']]:[['flash','FLASH 多项式重建 50 步动作'],['pi05','π0.5：直接预测50步动作']];
     for(const [mode,text] of options){const option=node('option',text);option.value=mode;input.append(option);}
+  }
+  if(type==='representation'||type==='reduction'){
+    const choices=type==='representation'
+      ? [['U6','U6 · 臂 6 / 手 6'],['H6_12','H6_12 · 臂 6 / 手 12（推荐）'],['U12','U12 · 臂 12 / 手 12']]
+      : [['valid_mean','有效系数均值'],['group_balanced','臂手分组平衡']];
+    for(const [mode,text] of choices){const option=node('option',text);option.value=mode;input.append(option);}
+    input.addEventListener('change',()=>changeFlashFeatures(type==='reduction'));
+  }
+  if(key.endsWith('_loss_weight')){
+    input.min='0'; input.max='1';
+    input.addEventListener('change',()=>{
+      const weight=input.valueAsNumber;
+      if(!Number.isFinite(weight)||weight<0||weight>1)return notice('权重应在 0 到 1 之间',true);
+      const other=fields.get(key==='flash_arm_loss_weight'?'flash_hand_loss_weight':'flash_arm_loss_weight').input;
+      other.value=String(Number((1-weight).toPrecision(15)));
+      other.dispatchEvent(new Event('input'));
+      changeFlashFeatures(true);
+    });
   }
   if(type==='prompt-mode'||type==='video-views'){
     const options=type==='prompt-mode'?[['global','单一整体 Prompt'],['stage','多个阶段 Prompt（缺标注时用 task）']]:[[3,'三路：主视角与双腕'],[4,'四路：增加 interaction 局部图']];
@@ -63,6 +82,12 @@ function addField(container, definition, value, original) {
   if(['path','paths'].includes(type)){const browse=node('button','浏览');browse.type='button';browse.addEventListener('click',()=>perform(()=>openBrowser(input)));wrap.append(browse);wrapper.append(wrap);}
   if(original!==undefined){wrapper.append(node('small','来源值：'+(Array.isArray(original)?original.join(', '):(original??'关闭')),'default'));}
   input.addEventListener('input',()=>{input.classList.toggle('changed',original!==undefined&&input.value!==(Array.isArray(original)?original.join(type==='lines'?'\n':', '):String(original??'')));updatePath();});
+  if(key==='dataset_root')input.addEventListener('change',()=>{
+    if(initial.dataset_root.endsWith('/__select_dataset__')){
+      fields.get('sources').input.value=datasetPaths(input.value).join('\n');
+      independentStats();
+    }
+  });
   if(key==='dataset_root')input.addEventListener('input',()=>{$('groups-result').textContent='数据目录已变更，请重新读取或核对分组编号。';});
   if(key==='action_horizon'){input.addEventListener('change',()=>{if(Number(input.value)!==initial.action_horizon)independentStats();});}
   if(key==='network_architecture'||key==='output_format')input.addEventListener('change',changeFlashFeatures);
@@ -88,7 +113,13 @@ function fillForm(result) {
   initial=result.values;flashTimestamp=initial.flash_timestamp??false;flashBeta=initial.flash_correlation_beta??0;sourceHash=result.source_sha256;protocol=result.protocol;fields.clear();
   for(const [section,defs] of Object.entries(definitions)){
     const container=$(section+'-fields');container.replaceChildren();
-    for(const definition of defs){const key=definition[0];if((section==='advanced'||['network_architecture','output_format','prompt_mode','video_views','global_prompt'].includes(key))&&!(key in initial))continue;let value=initial[key];if(key==='dataset_root')value=(initial.dataset_roots||[initial.dataset_root]).join('\n');if(key==='owner')value=result.owner;if(key==='exp_name')value=result.suggested_exp_name;if(key==='stats_batch_size')value=512;addField(container,definition,value,initial[key]);}
+    for(const definition of defs){const key=definition[0];if((section==='advanced'||section==='coefficient'||['network_architecture','output_format','prompt_mode','video_views','global_prompt'].includes(key))&&!(key in initial))continue;let value=initial[key];if(key==='dataset_root')value=(initial.dataset_roots||[initial.dataset_root]).join('\n');if(key==='owner')value=result.owner;if(key==='exp_name')value=result.suggested_exp_name;if(key==='stats_batch_size')value=512;addField(container,definition,value,initial[key]);}
+  }
+  if(initial.dataset_root.endsWith('/__select_dataset__')){
+    fields.get('dataset_root').input.value='';
+    independentStats();
+    fields.get('dataset_root').input.placeholder='请选择 LeRobot 数据集，或选择父目录后点击识别';
+    fields.get('sources').input.value='';
   }
   if(fields.has('global_prompt'))fields.get('global_prompt').input.disabled=fields.get('prompt_mode').input.value!=='global';
   syncFlashFeatures();renderProtocol();
@@ -99,7 +130,7 @@ function fillForm(result) {
   fields.get('exp_name').input.dispatchEvent(new Event('input'));updatePath();
 }
 function renderProtocol(){
-  $('protocol').replaceChildren(node('div',`${protocol.action_dim} 维动作 · 模型 ${protocol.model_action_dim} 维 · ${protocol.action_hz} Hz · ${protocol.flash_reference?'π05 对照 · 同 FLASH 数据':protocol.flash?(fields.has('output_format')&&fields.get('output_format').input.value==='pi05'?'π0.5 动作序列 / 全参':'FLASH · K=6 / stride=1 / 全参'):'普通 π0.5'} · 模型动作 ${fields.get('action_semantics').input.value}`),node('div','英文 prompt 示例：'+protocol.prompt));
+  $('protocol').replaceChildren(node('div',`${protocol.action_dim} 维动作 · 模型 ${protocol.model_action_dim} 维 · ${protocol.action_hz} Hz · ${protocol.flash_reference?'π05 对照 · 同 FLASH 数据':protocol.flash?(fields.has('output_format')&&fields.get('output_format').input.value==='pi05'?'π0.5 动作序列 / 全参':'FLASH · '+(fields.get('flash_representation')?.input.value||'U6')+' / stride=1 / 全参'):'普通 π0.5'} · 模型动作 ${fields.get('action_semantics').input.value}`),node('div','英文 prompt 示例：'+protocol.prompt));
   if(fields.has('network_architecture'))$('protocol').append(node('div','动作专家：'+fields.get('network_architecture').input.value+' · 预测格式：'+fields.get('output_format').input.value+' · 视觉语言骨干保持Transformer'));
   if(protocol.flash&&!protocol.flash_reference)$('protocol').append(node('div','模型动作表示：'+(fields.get('action_semantics').input.value==='delta'?'双臂 Delta / 双手 Absolute':'双臂和双手 Absolute')+' · 原始数据均为 Absolute · RTC=0'));
   if(protocol.flash)$('protocol').append(node('div',protocol.data_policy==='all_sources'?'全部来源参与训练 · 窗口等权 · 不留独立验证源 · 评估为训练内监测':'来源级训练 / 验证划分'));
@@ -112,17 +143,29 @@ function syncFlashFeatures(){
   $('flash-correlated').checked=flashBeta>0;
   $('flash-timestamp').disabled=!enabled;$('flash-correlated').disabled=!enabled;
   const pi05=fields.has('output_format')&&fields.get('output_format').input.value==='pi05';
-  $('flash-features-help').textContent=enabled?`两项独立于网络、Absolute / Delta、图像路数和 Prompt 模式。双臂采用${pi05?'50步动作':'54点时域'}逐时间步 Z-score，双手保持全局 quantile。${pi05?'相关高斯用于训练和推理的50×58动作起始噪声（2900维）':'相关高斯仅用于训练系数扰动（406维），推理无随机噪声'}，β=${flashBeta>0?flashBeta:0.5}。切换后需重新计算独立统计，RTC=0。`:'当前来源配置不开放这两个T3选项，请选择Sharpa网络与输出组合入口。';
+  const layout=fields.get('flash_representation')?.input.value;
+  const size={U6:406,H6_12:670,U12:754}[layout];
+  $('flash-polynomial').classList.toggle('hidden',!enabled||pi05||!layout);
+  if(layout){
+    const balanced=fields.get('flash_loss_reduction').input.value==='group_balanced';
+    for(const [key] of definitions.coefficient)fields.get(key).input.disabled=pi05||!enabled||(!balanced&&key.endsWith('_loss_weight'));
+    $('coefficient-help').textContent=(layout==='U6'?7:13)+' 个系数 token，'+size+' 个有效系数。'+(balanced?'两组权重合计为 1，修改一项自动调整另一项。':'所有有效系数等权，忽略组权重。')+'仅调整损失可复用统计。';
+  }
+  $('flash-features-help').textContent=enabled?`两项独立于网络、Absolute / Delta、图像路数和 Prompt 模式。双臂采用${pi05?'50步动作':'54点时域'}逐时间步 Z-score，双手保持全局 quantile。${pi05?'相关高斯用于训练和推理的50×58动作起始噪声（2900维）':'相关高斯仅用于训练系数扰动（'+size+'维），推理无随机噪声'}，β=${flashBeta>0?flashBeta:0.5}。切换后需重新计算独立统计，RTC=0。`:'当前来源配置不开放这两个T3选项，请选择Sharpa网络与输出组合入口。';
 }
-function changeFlashFeatures(){
+function changeFlashFeatures(lossOnly=false){
   if(!protocol.flash_features_available)throw Error('当前配置不支持FLASH算法选项');
   flashTimestamp=$('flash-timestamp').checked;
   flashBeta=$('flash-correlated').checked?(initial.flash_correlation_beta>0?initial.flash_correlation_beta:0.5):0;
   const name=fields.get('exp_name').input, action=fields.get('action_semantics').input.value;
   const inputs=fields.get('prompt_mode').input.value+'_rgb'+fields.get('video_views').input.value;
   const architecture=fields.get('network_architecture').input.value, output=fields.get('output_format').input.value;
-  name.value=name.value.replace(/_(stage|global)_rgb[34]$/,'').replace(/_(transformer|mamba)_(flash|pi05)_(absolute|delta)_t[01]_b[0-9p]+$/,'').replace(/_flash_(absolute|delta)_t[01]_b[0-9p]+$/,'')+'_'+architecture+'_'+output+'_'+action+'_t'+Number(flashTimestamp)+'_b'+String(flashBeta).replaceAll('.','p')+'_'+inputs;
-  name.dispatchEvent(new Event('input'));independentStats();
+  const layout=output==='flash'?fields.get('flash_representation')?.input.value:null;
+  const suffix=layout?'_'+layout.toLowerCase():'';
+  if(lossOnly===true){syncFlashFeatures();updatePath();return;}
+  name.value=name.value.replace('_flash_h6_12_fullft_', '_flash_fullft_').replace(/_(stage|global)_rgb[34]$/,'').replace(/_(u6|h6_12|u12)$/,'').replace(/_(transformer|mamba)_(flash|pi05)_(absolute|delta)_t[01]_b[0-9p]+$/,'').replace(/_flash_(absolute|delta)_t[01]_b[0-9p]+$/,'')+'_'+architecture+'_'+output+'_'+action+'_t'+Number(flashTimestamp)+'_b'+String(flashBeta).replaceAll('.','p')+suffix+'_'+inputs;
+  name.dispatchEvent(new Event('input'));
+  independentStats();
   $('sampling-mode').value='epoch_shuffle';$('groups').replaceChildren();$('groups-panel').classList.add('hidden');
   syncFlashFeatures();renderProtocol();updatePath();
 }
@@ -206,8 +249,14 @@ function request(){
   if(!baseline)throw Error('请先选择配置');
   if($('dataset-candidates').children.length)throw Error('请先点击“应用选中数据集”，再检查或启动训练');
   const values={};let owner,statsBatch;
-  for(const [key,{input,type}] of fields){let value=input.value.trim();if(type==='int'||type==='float'||type==='video-views')value=value===''?NaN:Number(value);if(type==='optional-int')value=value===''?null:Number(value);if(type==='lines')value=value.split('\n').map(v=>v.trim()).filter(Boolean);if(type==='ints')value=parseIds(value);if(typeof value==='number'&&!Number.isFinite(value))throw Error(key+' 请输入有效数值');if(key==='owner')owner=value;else if(key==='stats_batch_size')statsBatch=value;else values[key]=value;}
+  for(const [key,{input,type}] of fields){
+    if(fields.get('output_format')?.input.value==='pi05'&&definitions.coefficient.some(([k])=>k===key))continue;
+    let value=input.value.trim();if(type==='int'||type==='float'||type==='video-views')value=value===''?NaN:Number(value);if(type==='optional-int')value=value===''?null:Number(value);if(type==='lines')value=value.split('\n').map(v=>v.trim()).filter(Boolean);if(type==='ints')value=parseIds(value);if(typeof value==='number'&&!Number.isFinite(value))throw Error(key+' 请输入有效数值');if(key==='owner')owner=value;else if(key==='stats_batch_size')statsBatch=value;else values[key]=value;}
   const roots=datasetPaths(values.dataset_root);values.dataset_root=roots[0]||'';if(roots.length>1)values.dataset_roots=roots;
+  if(initial?.dataset_root?.endsWith('/__select_dataset__')){
+    if(!roots.length)throw Error('请先在「02 数据与个人配置」选择数据集');
+    if(!values.sources?.length)values.sources=roots;
+  }
   if(protocol.flash&&!protocol.flash_reference){values.flash_timestamp=flashTimestamp;values.flash_correlation_beta=flashBeta;}
   values.sampling_mode=$('sampling-mode').value;values.sampling_groups=[];
   if(values.sampling_mode==='weighted_replacement')for(const row of $('groups').children){values.sampling_groups.push({name:row.querySelector('[data-key=name]').value.trim(),weight:Number(row.querySelector('[data-key=weight]').value),episodes:parseIds(row.querySelector('[data-key=episodes]').value)});}
@@ -289,5 +338,5 @@ async function refreshCatalog(){
   return info;
 }
 $('refresh-configs').addEventListener('click',()=>perform(refreshCatalog,$('refresh-configs')));
-perform(async()=>{const info=await refreshCatalog();if(info.baselines.length)await chooseBaseline(info.baselines.find(e=>e.id.includes('tomato_sharpa')&&e.id.includes('flash_fullft'))?.id||info.baselines[0].id);await Promise.all([refreshGPUs(),refreshJobs()]);});
+perform(async()=>{const info=await refreshCatalog();if(info.baselines.length)await chooseBaseline(info.baselines.find(e=>e.id.includes('tomato_sharpa')&&e.id.endsWith('flash_fullft_v2'))?.id||info.baselines[0].id);await Promise.all([refreshGPUs(),refreshJobs()]);});
 let polling=false;setInterval(async()=>{if(polling||document.hidden)return;polling=true;try{if(currentJob)await showJob(currentJob);await refreshJobs();}catch(error){notice('连接中断：'+error.message,true);}finally{polling=false;}},5000);

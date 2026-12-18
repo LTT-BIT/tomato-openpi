@@ -179,9 +179,25 @@ def validation(config, state, dataset, data_sharding, evaluator):
     return result
 
 
+def coefficient_training_contract(model):
+    if not hasattr(model, "flash_representation") or getattr(model, "output_format", "flash") != "flash":
+        return {}
+    return {"flash": {**model.flash_options(), "layout": model.layout.contract()}}
+
+
 def validate_resume_contract(saved, current):
+    from openpi.shared.flash_representation import LEGACY_OPTIONS
+
     saved = {k: v for k, v in saved.items() if k != "training_code_sha256"}
     current = {k: v for k, v in current.items() if k != "training_code_sha256"}
+    if "flash" not in saved and "flash" in current:
+        dataset = saved.get("dataset", {})
+        if (
+            dataset.get("K") == 6
+            and "coefficient_layout" not in dataset
+            and all(current["flash"].get(k) == v for k, v in LEGACY_OPTIONS.items())
+        ):
+            current.pop("flash")
     if saved != current:
         raise ValueError("FLASH resume model, data, seeds or optimizer differs")
 
@@ -213,6 +229,7 @@ def main(config):
             "optimizer": str(config.optimizer),
             "schedule": str(config.lr_schedule),
             "model": str(config.model),
+            **coefficient_training_contract(config.model),
             "rng_policy": "fold_in(seed, completed_update); independent augmentation_seed",
             "sampler": "epoch_shuffle; cursor=completed_update*global_batch_size",
         }

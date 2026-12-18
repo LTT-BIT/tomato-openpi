@@ -18,9 +18,10 @@ from openpi.models.pi0 import Pi0
 from openpi.models.pi0 import make_attn_mask
 from openpi.models.pi0 import posemb_sincos
 from openpi.models.pi0_config import Pi0Config
-from openpi.shared.flash_polynomial import FlashPolynomial
 from openpi.shared.flash_polynomial import normalize_actions
 from openpi.shared.flash_polynomial import unnormalize_actions
+from openpi.shared.flash_representation import LEGACY_OPTIONS
+from openpi.shared.flash_representation import FlashRepresentation
 from openpi.training.flash_checkpoint import is_vlm_parameter
 
 
@@ -31,7 +32,12 @@ class Pi0FlashConfig(Pi0Config):
     action_horizon: int = 50
     max_token_len: int = 256
     freeze_vlm: bool = True  # Preserve P1/P2/P3 checkpoint and training semantics.
-    poly_degree: int = 6
+    # Legacy single-degree field. Mixed layouts have no single K.
+    poly_degree: int | None = None
+    flash_representation: str = dataclasses.field(default="U6", repr=False)
+    flash_loss_reduction: str = dataclasses.field(default="valid_mean", repr=False)
+    flash_arm_loss_weight: float = dataclasses.field(default=0.5, repr=False)
+    flash_hand_loss_weight: float = dataclasses.field(default=0.5, repr=False)
     history_steps: int = 8
     history_reg_lambda: float = 0.1
     history_noise_std: float = 0.5
@@ -42,13 +48,18 @@ class Pi0FlashConfig(Pi0Config):
 
     def __post_init__(self):
         super().__post_init__()
-        if not self.pi05 or (self.action_horizon, self.action_dim, self.poly_degree, self.history_steps) != (
-            50,
-            58,
-            6,
-            8,
-        ):
-            raise ValueError("P1 requires absolute pi05 (50,58), K=6, history=8")
+        layout = self.layout
+        degree = layout.arm.degree if layout.arm is layout.hand else None
+        if self.poly_degree is not None and self.poly_degree != degree:
+            raise ValueError("P1 requires poly_degree consistent with FLASH representation")
+        object.__setattr__(self, "poly_degree", degree)
+        if not self.pi05 or (self.action_horizon, self.action_dim, self.history_steps) != (50, 58, 8):
+            raise ValueError("P1 requires pi05 (50,58), history=8")
+        if self.flash_loss_reduction not in ("valid_mean", "group_balanced"):
+            raise ValueError("Invalid FLASH loss reduction")
+        weights = self.flash_arm_loss_weight, self.flash_hand_loss_weight
+        if any(type(w) not in (float, int) or not 0 <= w <= 1 for w in weights) or abs(sum(weights) - 1) > 1e-7:
+            raise ValueError("FLASH arm/hand loss weights must be nonnegative and sum to one")
         if self.rtc_max_delay or "lora" in self.paligemma_variant or "lora" in self.action_expert_variant:
             raise ValueError("Standard P1 uses no RTC or LoRA variants")
         if self.history_noise_std < 0 or self.consistency_weight < 0:
@@ -56,6 +67,13 @@ class Pi0FlashConfig(Pi0Config):
         lo, hi = np.asarray(self.action_q01), np.asarray(self.action_q99)
         if lo.shape != (58,) or hi.shape != (58,) or not np.isfinite([lo, hi]).all() or (hi < lo).any():
             raise ValueError("Finite 58D action quantiles q01<=q99 required")
+
+    @property
+    def layout(self):
+        return FlashRepresentation(self.flash_representation, self.history_reg_lambda)
+
+    def flash_options(self):
+        return {k: getattr(self, k) for k in LEGACY_OPTIONS}
 
     def create(self, rng):
         return Pi0Flash(self, rngs=nnx.Rngs(rng))
@@ -74,8 +92,10 @@ class Pi0Flash(Pi0):
 
     def setup_flash(self, config):
         self.freeze_vlm = config.freeze_vlm
-        self.polynomial = FlashPolynomial(history_reg_lambda=config.history_reg_lambda)
-        self.coefficient_tokens = config.poly_degree + 1
+        self.polynomial = config.layout
+        self.coefficient_tokens = self.polynomial.tokens
+        self.flash_loss_reduction = config.flash_loss_reduction
+        self.flash_loss_weights = config.flash_arm_loss_weight, config.flash_hand_loss_weight
         self.history_steps = config.history_steps
         self.history_noise_std = config.history_noise_std
         self.consistency_weight = config.consistency_weight
@@ -103,9 +123,7 @@ class Pi0Flash(Pi0):
         return mask, cache
 
     def coefficient_velocity(self, coeff, time, prefix_mask, kv_cache):
-        if coeff.shape[1:] != (7, 58):
-            raise ValueError("Expected seven 58D coefficient tokens")
-        suffix = self.action_in_proj(coeff)
+        suffix = self.action_in_proj(self.polynomial.mask(coeff))
         time_emb = posemb_sincos(time, self.action_in_proj.out_features, min_period=4e-3, max_period=4.0)
         time_emb = nnx.swish(self.time_mlp_out(nnx.swish(self.time_mlp_in(time_emb))))
         suffix_mask = jnp.ones(coeff.shape[:2], dtype=jnp.bool_)
@@ -127,27 +145,45 @@ class Pi0Flash(Pi0):
             kv_cache=kv_cache,
             adarms_cond=[None, time_emb],
         )
-        return self.action_out_proj(output).astype(jnp.float32)
+        return self.polynomial.mask(self.action_out_proj(output).astype(jnp.float32))
 
     def loss_from_cache(self, rng, prefix_mask, kv_cache, *, history, target_ext, train=True):
         """0->1 official FLASH FM and separate one-step consistency forward."""
         if history.shape[1:] != (8, 58) or target_ext.shape[1:] != (54, 58):
             raise ValueError("Need measured history (B,8,58) and target context (B,54,58)")
+        if hasattr(self, "codec"):
+            anchor = history[:, -1]
+            history = self.codec(history, anchor, slice(1, 9))
+            target_ext = self.codec(target_ext, anchor, slice(None))
+        else:
+            history, target_ext = self.normalize(history), self.normalize(target_ext)
+        source = self.polynomial.fit_history(history)
+        target = self.polynomial.fit_target(target_ext, boundary_constraint=self.boundary_constraint)
+        layout = self.polynomial if isinstance(self.polynomial, FlashRepresentation) else FlashRepresentation()
         noise_rng, time_rng = jax.random.split(rng)
-        source = self.polynomial.fit_history(self.normalize(history))
-        target = self.polynomial.fit_target(self.normalize(target_ext), boundary_constraint=self.boundary_constraint)
         if train and self.history_noise_std:
-            source = source + self.history_noise_std * jax.random.normal(noise_rng, source.shape)
+            noise = jax.random.normal(noise_rng, (source.shape[0], layout.size))
+            if getattr(self, "beta", 0):
+                noise = noise @ self.t3_cholesky.value.T
+            source = layout.mask(source + self.history_noise_std * layout.unpack(noise))
         time = jax.random.uniform(time_rng, (history.shape[0],))
-        mixture = (1 - time[:, None, None]) * source + time[:, None, None] * target
+        mixture = layout.mask((1 - time[:, None, None]) * source + time[:, None, None] * target)
         velocity = self.coefficient_velocity(mixture, time, prefix_mask, kv_cache)
-        fm = jnp.mean((velocity - (target - source)) ** 2, axis=(1, 2))
+        reduction = getattr(self, "flash_loss_reduction", "valid_mean")
+        weights = getattr(self, "flash_loss_weights", (0.5, 0.5))
+        fm, arm_fm, hand_fm = layout.losses(velocity - (target - source), reduction, weights)
         at_zero = self.coefficient_velocity(source, jnp.zeros_like(time), prefix_mask, kv_cache)
-        consistency = jnp.mean((source + at_zero - target) ** 2, axis=(1, 2))
+        consistency, arm_c, hand_c = layout.losses(source + at_zero - target, reduction, weights)
+        total = fm + self.consistency_weight * consistency
         return {
-            "loss": fm + self.consistency_weight * consistency,
+            "loss": total,
+            "total_loss": total,
             "flow_matching_loss": fm,
             "polynomial_consistency_loss": consistency,
+            "arm_fm_loss": arm_fm,
+            "hand_fm_loss": hand_fm,
+            "arm_consistency_loss": arm_c,
+            "hand_consistency_loss": hand_c,
         }
 
     def loss_components(self, rng, observation, *, history, target_ext, train=False):
@@ -182,7 +218,9 @@ class Pi0Flash(Pi0):
         coeff = self.polynomial.fit_history(self.normalize(history))
         for step in range(num_steps):
             time = jnp.full((history.shape[0],), step / num_steps)
-            coeff += self.coefficient_velocity(coeff, time, prefix_mask, kv_cache) / num_steps
+            coeff = self.polynomial.mask(
+                coeff + self.coefficient_velocity(coeff, time, prefix_mask, kv_cache) / num_steps
+            )
         return self.denormalize(self.polynomial.reconstruct(coeff))
 
     def sample_actions(self, rng, observation, *, history, num_steps=1):

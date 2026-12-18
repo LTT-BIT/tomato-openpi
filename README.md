@@ -354,29 +354,83 @@ normal 数据快捷按钮会识别并直接应用真实 LeRobot 成员目录；�
 
 ## FLASH 独立动作表示与 T3 选项（不含 Train RTC）
 
-统一入口为 `training_configs.experiments.tomato_sharpa.flash.tomato_fr3_sharpa_flash_fullft_v1`。GUI 只保留一个 FLASH 训练入口及一个同数据 π0.5 对照入口，已删除 F1–F4 配方模块和分组选择；历史数据、统计、checkpoint 与验证记录不删除，不把它们当作新选项组合的统计。
+### H6_12 新实验与消融
 
-在「03 训练参数」独立选择：
+训练页默认打开 `tomato_fr3_sharpa_flash_fullft_v2`。在「02 数据与个人配置」选择数据集并应用，在「03 算法设置」选择专家和输出。新建 FLASH 采用 H6_12 和臂手分组平衡，初始各 0.5。论文组合再选 Mamba-3，勾选逐时间步归一化和相关高斯噪声。选择 π0.5 直接输出时隐藏这些多项式和损失设置。点击启动后仍由原队列准备统计、校验、等待 GPU。
+
+| 表示 | 双臂 / 双手次数 | 专家张量（省略 batch） | 有效系数和相关矩阵维度 |
+| --- | --- | --- | --- |
+| U6 | 6 / 6 | 7 × 58 | 406 |
+| H6_12 | 6 / 12 | 13 × 58 | 670 |
+| U12 | 12 / 12 | 13 × 58 | 754 |
+
+双臂取 `0:7` 和 `29:36`。H6_12 的 98 个臂部系数和 572 个手部系数按阶数优先、关节原顺序打包。84 个臂部高阶填充在专家输入、噪声、速度和每次 Euler 更新中保持为零。两组分别用 Legendre 基底拟合和重建。历史只有 8 帧，K12 欠定，沿用正则化最小二乘（λ=0.1）。边界投影只用于监督目标。推理调用 `model.sample_actions(rng, observation, history=history)`，输入实测历史 [B,8,58]，默认一步确定性重建 [B,50,58] 绝对动作。高阶拟合的历史外推和真实训练稳定性仍需关注。
+
+选 `valid_mean` 对有效系数等权，配 U6 可复现旧损失。选 `group_balanced` 分别计算两组有效系数的 MSE 后加权，修改一项权重会自动补齐另一项。FM 和一致性均用所选聚合，日志输出两项损失、各自的臂手分量及 `total_loss`。总损失保持 FM 加 `consistency_weight` 倍一致性。比较 U6、H6_12、U12 时固定其他选项即可。
+
+只改聚合或权重可沿用统计，另取实验名。切换表示时新建统计，禁止跨表示或跨损失恢复。FLASH manifest v4 绑定分组次数、布局、有效维数和掩码摘要。保留 v1 模板和个人配置的 U6 默认值。旧 v3 统计仅在 K=6、原数据及校验信息一致时按 U6 接受，缺少损失字段的旧训练按原均值恢复。旧目录或来源发生变化时另建实验，不覆盖原统计。
+
+#### 命令行示例
+
+GUI 无需额外命令。手动运行时，在仓库根目录设置 `FLASH_DATASET_ROOT` 为一个实际的 30 Hz LeRobot 数据目录。以下示例生成两份独立配置，采用三路、阶段指令、双臂 Delta、两项 T3 和 H6_12。也可以在 `values.update` 中指定 `flash_representation="U12"` 或 `flash_representation="U6", flash_loss_reduction="valid_mean"`，并更换实验及统计名。
+
+```bash
+export MODULE=training_configs.experiments.tomato_sharpa.flash.tomato_fr3_sharpa_flash_fullft_v2
+JAX_PLATFORMS=cpu bash scripts/python.sh - <<'PY'
+import json, os
+from scripts import training_ui_config as ui
+
+module = os.environ["MODULE"]
+root = os.environ["FLASH_DATASET_ROOT"]
+for expert in ("transformer", "mamba"):
+    name = f"flash_{expert}_h6_12_delta_t3"
+    values = ui.defaults(module)["values"]
+    values.update(dataset_root=root, sources=[root], network_architecture=expert,
+                  action_semantics="delta", flash_timestamp=True, flash_correlation_beta=0.5,
+                  asset_id=name, exp_name=name)
+    ui.apply_overrides(ui.source_config(module), values)
+    with open(expert + ".json", "x") as out:
+        json.dump(dict(module=module, values=values), out)
+PY
+```
+
+仅对新统计执行一次准备。下面的检查不启动训练。
+
+```bash
+for run in transformer.json mamba.json; do
+  JAX_PLATFORMS=cpu bash scripts/python.sh -m scripts.compute_experiment_norm "$MODULE" --ui-run "$run"
+  JAX_PLATFORMS=cpu bash scripts/python.sh -m scripts.run_training "$MODULE" --ui-run "$run" --check
+done
+```
+
+手动启动绕过 GUI 排队。确认设备空闲后按需选一条，配方默认 FSDP8，实际 batch 需先验证显存。
+
+```bash
+bash scripts/python.sh -m scripts.run_training "$MODULE" --ui-run transformer.json --wandb-mode offline
+bash scripts/python.sh -m scripts.run_training "$MODULE" --ui-run mamba.json --wandb-mode offline
+```
+
+### 组合选项
 
 - **Absolute**：双臂和双手均为绝对关节目标；**Delta**：双臂目标减去当前实测关节状态，双手保持 Absolute。
 - **逐时间步归一化**：按 54 点时域对双臂做 z-score；双手保持全局 quantile。Absolute 与 Delta 均可开启或关闭。
 - **相关高斯噪声**：训练 source 系数的扰动采用相关高斯，GUI 开启默认 β=0.5；关闭采用原独立高斯。Absolute 与 Delta 均可开启或关闭，推理仍为确定性 NFE=1。
 - **三路 / 四路当前帧图像**和**单一 / 阶段 Prompt**与上述三项独立。
 
-动作表示 × 时域归一化 × 相关噪声共 8 种组合，均支持三路 / 四路和单一 / 阶段 Prompt。模型内部只在 Delta 模式减去当前 state，并在输出时加回；原始数据始终读取物理 Absolute，不在数据适配器重复做 Delta。关闭两个 T3 开关不会自动改变动作表示。54 点为目标 ticks -2..51，8 帧实测历史 -7..0 使用原 FLASH history fit 的虚拟 ticks -1..6，K=6、stride=1、RTC=0 不变。相关矩阵从所选动作表示和归一化后的训练历史系数估计，维度 406×406。
+动作表示 × 时域归一化 × 相关噪声共 8 种组合，均支持三路 / 四路和单一 / 阶段 Prompt。模型内部只在 Delta 模式减去当前 state，并在输出时加回；原始数据始终读取物理 Absolute，不在数据适配器重复做 Delta。关闭两个 T3 开关不会自动改变动作表示。54 点为目标 ticks -2..51，8 帧实测历史 -7..0 使用原 FLASH history fit 的虚拟 ticks -1..6，stride=1、RTC=0 不变。相关矩阵从所选动作表示和归一化后的训练历史系数估计，维度由有效系数数目确定。
 
 未启用两项 T3 的 Absolute 使用原 FLASH 模型；其他组合使用带显式 `delta`、`timestamp`、`correlation_beta` 的扩展模型。Absolute 模式始终保留训练动作全量帧的 quantile，确保只打开相关噪声时不同时改变归一化；Delta 的 quantile 使用种子固定、最多 20000 个均匀无放回训练窗口。时域均值和方差覆盖全部训练合法窗口，分组独立验证时不拟合留出源。算法资产版本 `flash-action-t3-time-v2` 显式绑定动作表示、归一化和噪声，无法跨组合复用统计或恢复优化器；GUI 修改后自动生成新的实验名和独立统计目录。不能复用 main 的 50×58 T3 统计。
 
-默认仍为 normal480 七源、全部源参加训练、batch512、8000步、每2000步保存，评估属于训练内监测。GUI 选择并保存后无需额外命令行参数；CLI 可在配置中设置扩展模型的三个字段。新组合的软件检查不代表完整模型多卡显存、吞吐或实机验证完成。
+新配置由用户选择来源，默认全部所选源参加训练，batch512、8000步、每2000步保存，评估属于训练内监测。GUI 选择并保存后无需额外命令行参数；CLI 可在配置中设置扩展模型的三个字段。新组合的软件检查不代表完整模型多卡显存、吞吐或实机验证完成。
 
 
 ### FLASH 的 Prompt 与三路 / 四路输入
 
-在训练页「03 训练参数」选择「单一整体 Prompt」或「多个阶段 Prompt」，以及三路 RGB 或增加 interaction 局部图的四路 RGB。适用于 FLASH 所有选项组合和同数据 π0.5 对照；单一模式使用填写的完整英文指令，切换到阶段模式后保留该文本。阶段模式按当前帧从每个源目录的 `annotations/subtasks/coarse/episode_*.json`（旧目录为 `annotations/episode_*.json`）读取指令，缺少该 episode 的标注时读取其 `task_index` 对应的 `meta/tasks.jsonl`。标注在初始化时解析并校验连续覆盖，不在每步重复读盘；不是按未来目标帧选择 Prompt。
+在训练页「03 算法设置」选择「单一整体 Prompt」或「多个阶段 Prompt」，以及三路 RGB 或增加 interaction 局部图的四路 RGB。适用于 FLASH 所有选项组合和同数据 π0.5 对照；单一模式使用填写的完整英文指令，切换到阶段模式后保留该文本。阶段模式按当前帧从每个源目录的 `annotations/subtasks/coarse/episode_*.json`（旧目录为 `annotations/episode_*.json`）读取指令，缺少该 episode 的标注时读取其 `task_index` 对应的 `meta/tasks.jsonl`。标注在初始化时解析并校验连续覆盖，不在每步重复读盘；不是按未来目标帧选择 Prompt。
 
 三路为 cam0 主视角、cam2 左腕、cam1 右腕，四路增加 `observation.images.interaction`。FLASH 供数、进程缓存、模型输入规格、训练增强和推理均使用显式的 `image_keys`，局部图仅做颜色增强。存在 `observation.interaction_available` 时使用该可用性遮罩，否则按完整逐帧视频可用处理，不把定位质量 `interaction_valid` 误当作图像缺失。离线局部图可能使用未来标注，其结果仍为离线测试，不证明在线 ROI 或实机效果。
 
-可以直接选择一个或多个普通 Sharpa 数据目录，无须额外命令行参数。GUI 切换输入会生成新的实验名和统计目录；`FlashInputView` 将 Prompt 模式与整体指令写入配置，FLASH manifest v2 将视图、Prompt、阶段标注内容摘要一起绑定到统计和恢复校验。使用旧版未记录这些输入的统计时须建立独立资产，不覆盖历史统计或跨输入恢复。54 点时域归一化、406×406 系数相关噪声和固定 RTC=0 保持不变，不复用 main 的训练权重或 T3 统计。
+可以直接选择一个或多个普通 Sharpa 数据目录，无须额外命令行参数。GUI 切换输入会生成新的实验名和统计目录；`FlashInputView` 将 Prompt 模式与整体指令写入配置，FLASH manifest 将视图、Prompt、阶段标注内容摘要一起绑定到统计和恢复校验。使用旧版未记录这些输入的统计时须建立独立资产，不覆盖历史统计或跨输入恢复。54 点时域归一化、有效系数相关噪声和固定 RTC=0 保持不变，不复用 main 的训练权重或 T3 统计。
 
 显存默认与 main 一致：`PREALLOCATE=true`、`MEM_FRACTION=0.90`，GUI 训练明确选择 CUDA，数据检查与加载 worker 使用 CPU。普通命令行初始化保留用户显式设置的显存环境值；GUI 启动使用统一固定值。预分配改变不代表四路大 batch 已完成显存容量或吞吐验收。
 
@@ -393,7 +447,7 @@ Train RTC 支持边界：普通 π0.5 全参训练可设置 `rtc_max_delay=10`�
 
 `pi05-flash-mamba3` 在现有 Sharpa 全参入口增加「动作专家网络」和「模型预测格式」。网络、输出、Prompt、图像、动作表示及 T3 开关集中在独立的「03 算法设置」，「04 训练参数」仅放 batch、步数、学习率等。两个下拉框独立选择，支持 Transformer＋FLASH、Mamba-3＋FLASH、Transformer＋π0.5、Mamba-3＋π0.5。网络选项只替换动作专家；SigLIP/Gemma 视觉语言骨干仍为 Transformer。每种核心组合都支持三路 / 四路 RGB、单一 / 阶段 Prompt、双臂 Delta＋双手 Absolute / 全 Absolute，加上两项独立 T3 开关，共 128 种配置。默认仍为 Transformer＋FLASH；原同数据 π0.5 对照入口保留，其资产独立封存为 π0.5 格式，统计数值仍按同一批数据计算。
 
-- FLASH 格式保持 7×58 系数、8 帧实测历史、54 点训练上下文、FM＋一致性损失、默认 NFE=1，重建输出 50×58 物理动作。两种网络均支持独立的时域归一化和 406×406 系数相关噪声。Mamba 的条件压缩只计算一次，FM 和一致性共用条件，每次专家前向重新开始 SSM 状态。
+- FLASH 格式使用 7×58 或 13×58 系数、8 帧实测历史、54 点训练上下文、FM＋一致性损失、默认 NFE=1，重建输出 50×58 物理动作。两种网络均支持独立的时域归一化和有效系数相关噪声。Mamba 的条件压缩只计算一次，FM 和一致性共用条件，每次专家前向重新开始 SSM 状态。
 - π0.5 格式直接预测 50×58 动作，采用原 π0.5 的高斯起点、Beta 时间采样及动作空间 Flow Matching，默认 10 次 Euler 去噪，无多项式拟合 / 一致性损失。Absolute / Delta 均支持全局 quantile 或双臂逐时间步 Z-score；双手始终保持全局 quantile。输出恢复到物理 Absolute，历史仅为 Delta 提供当前实测锚点。相关高斯噪声用于训练和推理的动作起点，采用 50×58 time-major 展平的 2900×2900 相关矩阵，β=0 时逐值保持原独立高斯。
 - 四种组合使用同一原生 8/54 完整窗口采样和多进程缓存，统一取 ticks 0..49 的动作作为比较目标。π0.5 格式也沿用该窗口筛选，与普通训练入口的边界填充或窗口成员可能不同；这是共享数据的结构对照，不宣称复现其他实验的全部供数语义。
 
@@ -401,7 +455,7 @@ Train RTC 支持边界：普通 π0.5 全参训练可设置 `rtc_max_delay=10`�
 
 Mamba 组件从 `pi05-mamba3@0117bb5bdc26874082cb462764131cfad037df7a` 定向移植，保留 4 层、512 宽、64 状态和上下文预算 44/16/4；不迁入该分支的供数器、RTC 或动作空间 T3。代码及许可证见 `third_party/mamba3`，wheel 包含许可证。新 Mamba 模型只严格加载 `pi05_base` 的 VLM 权重，压缩器和专家新初始化；统计缓冲不训练。模型更换后使用新实验、新资产及新优化器，不能直接恢复其他网络或输出格式的 checkpoint。
 
-Manifest v3 同时绑定网络 / 输出类型和既有数据、Prompt、图像及统计身份；完整训练恢复仍严格比较模型、随机种子、batch、优化器和调度。GUI 自动生成含网络和输出格式的新实验名 / 统计目录，无须额外 export。默认 8000 步、batch512、FSDP8 仍为配方设置，不代表新组合已完成该容量的 GPU 验收。本轮仅进行软件与 CPU 缩小模型验证，不自动开训或修改部署。
+Manifest v3 及 v4 同时绑定网络 / 输出类型和既有数据、Prompt、图像及统计身份；完整训练恢复仍严格比较模型、随机种子、batch、优化器和调度。GUI 自动生成含网络和输出格式的新实验名 / 统计目录，无须额外 export。默认 8000 步、batch512、FSDP8 仍为配方设置，不代表新组合已完成该容量的 GPU 验收。本轮仅进行软件与 CPU 缩小模型验证，不自动开训或修改部署。
 
 2026-12-02 初次组合实现验证（T3 扩展前）：分组回归及补测共覆盖 534 项非手工检查；32 种核心配置保存 / 重载及浏览器最终配置均通过。独立 SSD 递推覆盖 7 / 50 等长度和梯度，动作专家 FP32 / BF16 通过；VLM 单流加载布局与原 Transformer 前缀一致，四路图像及遮罩有效。对既有 13 源 / 27139 帧真实抽样，在四种架构输出组合 × Absolute / Delta 共 8 个场景完成 CPU 缩小模型更新、完整保存恢复及 50×58 输出；相同输入设置的首批摘要跨模型一致。具体数据与边界见 [组合验证记录](training_configs/experiments/tomato_sharpa/flash/validation/hybrid_20261202.json)。
 

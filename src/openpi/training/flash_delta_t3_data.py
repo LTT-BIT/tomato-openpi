@@ -17,7 +17,6 @@ from openpi.shared.flash_delta_t3 import MASK
 from openpi.shared.flash_delta_t3 import VERSION
 from openpi.shared.flash_delta_t3 import correlation
 from openpi.shared.flash_delta_t3 import encode
-from openpi.shared.flash_polynomial import FlashPolynomial
 from openpi.shared.local_storage import new_artifact_directory
 from openpi.training import flash_native as native
 
@@ -67,6 +66,13 @@ def load(model):
             "history_reg_lambda": model.history_reg_lambda,
         }
     )
+    if not actions:
+        if "coefficient_layout" in meta or model.flash_representation != "U6":
+            expected["coefficient_layout"] = model.layout.contract()
+        else:
+            manifest = json.loads((directory / "flash_manifest.json").read_text())
+            if manifest["contract"].get("version") != 3 or manifest["contract"].get("K") != 6:
+                raise ValueError("Missing FLASH coefficient layout")
     if (
         any(meta.get(k) != v for k, v in expected.items())
         or not model.t3_sha256
@@ -81,7 +87,7 @@ def load(model):
     with np.load(directory / "flash_t3.npz", allow_pickle=False) as bundle:
         arrays = {k: bundle[k].copy() for k in bundle.files}
     horizon = 50 if actions else 54
-    noise_dim = (2900 if model.correlation_beta else 0) if actions else 406
+    noise_dim = (2900 if model.correlation_beta else 0) if actions else model.layout.size
     shapes = {
         "mean": (horizon, 58),
         "std": (horizon, 58),
@@ -269,7 +275,7 @@ def prepare_coefficients(config, train, staging, *, batch_size):
         # Toggling correlated noise alone preserves standard Absolute normalization.
         stat = normalize.load(staging)["actions"]
         low, high = stat.q01, stat.q99
-    poly = FlashPolynomial(history_reg_lambda=config.model.history_reg_lambda)
+    poly = config.model.layout
     coeff = []
     for offset in range(0, len(histories), batch_size):
         group = histories[offset : offset + batch_size]
@@ -287,7 +293,7 @@ def prepare_coefficients(config, train, staging, *, batch_size):
                 delta=config.model.delta,
             )
         )
-        coeff.append(np.asarray(poly.fit_history(encoded)).reshape(-1, 406))
+        coeff.append(np.asarray(poly.pack(poly.fit_history(encoded))))
     chol = correlation(np.concatenate(coeff), config.model.correlation_beta)
     np.savez(
         staging / "flash_t3.npz",
@@ -299,6 +305,7 @@ def prepare_coefficients(config, train, staging, *, batch_size):
     )
     meta = {
         "version": VERSION,
+        "coefficient_layout": poly.contract(),
         "delta": config.model.delta,
         "timestamp": config.model.timestamp,
         "beta": config.model.correlation_beta,

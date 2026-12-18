@@ -142,12 +142,12 @@ class MambaCondition:
         condition = self.context_compressor(hidden, mask, hidden.shape[1] - language_length)
         return None, self.action_expert.prepare_condition(condition)
 
-    def coefficient_velocity(self, coeff, time, prefix_mask, condition):
-        del prefix_mask
-        return self.action_expert(coeff, time, condition)
-
 
 class MambaFlash(MambaCondition, Pi0FlashDeltaT3):
+    def coefficient_velocity(self, coeff, time, prefix_mask, condition):
+        del prefix_mask
+        return self.polynomial.mask(self.action_expert(self.polynomial.mask(coeff), time, condition))
+
     def __init__(self, config, rngs):
         self.init_mamba(config, rngs)
         Pi0Flash.setup_flash(self, config)

@@ -67,6 +67,14 @@ def ui_semantic_contract(config):
             k: v for k, v in contract["model"]["fields"].items() if k not in ("action_q01", "action_q99", "t3_sha256")
         },
     }
+    # Compare legacy run.json records without discarding any non-default setting.
+    if "poly_degree" in contract["model"]["fields"]:
+        from openpi.shared.flash_representation import LEGACY_OPTIONS
+
+        model_fields = contract["model"]["fields"]
+        if all(model_fields.get(k) == v for k, v in LEGACY_OPTIONS.items()):
+            for k in LEGACY_OPTIONS:
+                del model_fields[k]
     return contract
 
 

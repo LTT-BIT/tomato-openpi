@@ -27,7 +27,7 @@ from openpi.training.flash_inputs import stage_prompt
 
 
 def is_flash(config):
-    return getattr(config.model, "poly_degree", None) == 6 and hasattr(config.model, "freeze_vlm")
+    return hasattr(config.model, "flash_representation")
 
 
 def prediction_identity(config):
@@ -39,6 +39,12 @@ def prediction_identity(config):
             "pi05" if config.policy_metadata.get("algorithm") == "flash_reference" else "flash",
         ),
     }
+
+
+def coefficient_contract(config):
+    if prediction_identity(config)["output_format"] != "flash":
+        return {"K": None}
+    return {"K": config.model.poly_degree, "coefficient_layout": config.model.layout.contract()}
 
 
 def asset_directory(config):
@@ -94,6 +100,8 @@ def inventory(config):
     records = []
     for spec in config.data.lerobot_datasets:
         root = Path(spec.root).resolve()
+        if root.name == "__select_dataset__":
+            raise ValueError("Choose a LeRobot dataset in the GUI or set FLASH_DATASET_ROOT")
         info = json.loads((root / "meta/info.json").read_text())
         if info["fps"] != 30 or info["features"]["action"]["shape"] != [58]:
             raise ValueError("FLASH requires normal 30Hz, 58D LeRobot data")
@@ -166,14 +174,14 @@ def prepare(config, *, batch_size=512):
         lo, hi = np.quantile(array, [0.01, 0.99], axis=0)
         stats[name] = normalize.NormStats(mean=array.mean(axis=0), std=array.std(axis=0), q01=lo, q99=hi)
     contract = {
-        "version": 3,
+        "version": 4 if prediction_identity(config)["output_format"] == "flash" else 3,
         "predictor": prediction_identity(config),
         "inputs": input_contract(config),
         "action_semantics": "absolute",
         "horizon": 50,
         "history": 8,
         "target": 54,
-        "K": 6 if prediction_identity(config)["output_format"] == "flash" else None,
+        **coefficient_contract(config),
         "stride": 1,
         "data_seed": config.data_seed,
         "roots": [str(Path(s.root).resolve()) for s in config.data.lerobot_datasets],
@@ -240,7 +248,7 @@ def preflight(config, *, require_norm=True):
         "data_policy": policy,
         "evaluation_scope": "training_data" if policy == "all_sources" else "held_out_sources",
         "training_action_semantics": "absolute",
-        "K": 6 if prediction_identity(config)["output_format"] == "flash" else None,
+        **coefficient_contract(config),
         "stride": 1,
     }
     if not require_norm:
@@ -255,6 +263,18 @@ def preflight(config, *, require_norm=True):
         raise ValueError("FLASH manifest fingerprint mismatch")
     if manifest["contract"].get("predictor") != prediction_identity(config):
         raise ValueError("Network/output changed; use independent assets")
+    contract = manifest["contract"]
+    if prediction_identity(config)["output_format"] == "flash":
+        legacy = contract.get("version") == 3 and "coefficient_layout" not in contract
+        if legacy:
+            if contract.get("K") != 6 or config.model.flash_representation != "U6":
+                raise ValueError("Legacy FLASH assets require U6")
+            # Keep the original dataset report identical for historical checkpoint recovery.
+            result.pop("coefficient_layout")
+        elif contract.get("version") != 4 or any(
+            k not in contract or contract[k] != v for k, v in coefficient_contract(config).items()
+        ):
+            raise ValueError("FLASH coefficient layout changed; use independent assets")
     if manifest["contract"].get("inputs") != input_contract(config):
         raise ValueError("FLASH prompt/camera contract changed; use a new asset_id")
     if manifest["contract"].get("data_policy", "source_holdout") != policy:

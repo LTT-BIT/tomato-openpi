@@ -57,7 +57,7 @@ class FlashPolynomial:
             object.__setattr__(self, name, value.astype(np.float32))
 
     def fit_target(self, target_ext, *, boundary_constraint=True):
-        """(B,54,D) -> scaled (B,7,D); target ticks -2..51."""
+        """(B,54,D) -> scaled (B,K+1,D); target ticks -2..51."""
         if target_ext.shape[-2] != 54:
             raise ValueError("Target must include real context ticks -2..51")
         raw = jnp.einsum("ch,bhd->bcd", jnp.asarray(self.inverse), target_ext, precision=jax.lax.Precision.HIGHEST)

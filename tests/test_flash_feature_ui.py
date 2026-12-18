@@ -84,9 +84,10 @@ def test_all_controls_are_independent(choice, mode, views, tmp_path):
 def test_removed_presets_and_unsupported_options():
     catalog = editor.baseline_catalog()
     flash = [row for row in catalog if ".flash." in row["id"]]
-    assert len(flash) == 2
+    assert len(flash) == 3
     assert {row["id"].split(".")[-1] for row in flash} == {
         "tomato_fr3_sharpa_flash_fullft_v1",
+        "tomato_fr3_sharpa_flash_fullft_v2",
         "tomato_fr3_sharpa_reference_fullft_v1",
     }
     original = editor.source_config(MODULE)

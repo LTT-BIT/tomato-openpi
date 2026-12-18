@@ -3,7 +3,6 @@
 import dataclasses
 
 from flax import nnx
-import jax
 import jax.numpy as jnp
 
 from openpi.models.pi0_flash import Pi0Flash
@@ -60,30 +59,6 @@ class Pi0FlashDeltaT3(Pi0Flash):
 
     def denormalize(self, values):
         return values
-
-    def loss_from_cache(self, rng, prefix_mask, kv_cache, *, history, target_ext, train=True):
-        anchor = history[:, -1]
-        source = self.polynomial.fit_history(self.codec(history, anchor, slice(1, 9)))
-        target = self.polynomial.fit_target(
-            self.codec(target_ext, anchor, slice(None)), boundary_constraint=self.boundary_constraint
-        )
-        noise_rng, time_rng = jax.random.split(rng)
-        if train and self.history_noise_std:
-            noise = jax.random.normal(noise_rng, source.shape)
-            if self.beta:
-                noise = (noise.reshape(-1, 406) @ self.t3_cholesky.value.T).reshape(source.shape)
-            source = source + self.history_noise_std * noise
-        time = jax.random.uniform(time_rng, (history.shape[0],))
-        mixture = (1 - time[:, None, None]) * source + time[:, None, None] * target
-        velocity = self.coefficient_velocity(mixture, time, prefix_mask, kv_cache)
-        fm = jnp.mean((velocity - (target - source)) ** 2, axis=(1, 2))
-        at_zero = self.coefficient_velocity(source, jnp.zeros_like(time), prefix_mask, kv_cache)
-        consistency = jnp.mean((source + at_zero - target) ** 2, axis=(1, 2))
-        return {
-            "loss": fm + self.consistency_weight * consistency,
-            "flow_matching_loss": fm,
-            "polynomial_consistency_loss": consistency,
-        }
 
     def sample_from_cache(self, prefix_mask, kv_cache, *, history, num_steps=1):
         anchor = history[:, -1]

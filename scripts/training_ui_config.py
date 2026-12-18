@@ -69,10 +69,16 @@ def baseline_catalog() -> list[dict]:
         ):
             continue
         task = path.parents[1].name
+        if "reference" in path.stem:
+            kind = "π05 对照（同 FLASH 数据）"
+        elif "flash" in path.stem:
+            kind = "FLASH 全参 · H6_12（推荐）" if path.stem.endswith("_v2") else "FLASH 全参 · U6（历史）"
+        else:
+            kind = "LoRA" if "lora" in path.stem else "全参"
         entries.append(
             {
                 "id": ".".join(path.relative_to(root).with_suffix("").parts),
-                "label": f"{TASK_LABELS.get(task, task)} / {'π05 对照（同 FLASH 数据）' if 'reference' in path.stem else 'FLASH 全参' if 'flash' in path.stem else 'LoRA' if 'lora' in path.stem else '全参'}",
+                "label": f"{TASK_LABELS.get(task, task)} / {kind}",
                 "task": task,
                 "kind": "experiment" if path.parent.name == "flash" else "baseline",
                 "file": str(path.relative_to(root)),
@@ -253,6 +259,7 @@ def config_values(config) -> dict:
     )
     if config.policy_metadata.get("algorithm") == "flash":
         values.update(flash_ui.options(config))
+        values.update(config.model.flash_options())
         values.update(
             network_architecture=getattr(config.model, "network_architecture", "transformer"),
             output_format=getattr(config.model, "output_format", "flash"),
@@ -306,22 +313,26 @@ def identifier(value: str, label: str) -> str:
 
 def apply_overrides(config, values: dict):
     """Only allow presentation fields; preserve embodiment, task view and freeze filter."""
-    allowed = set(TRAIN_INTS + LR_FIELDS + OPT_FIELDS + TEXT_FIELDS + SCHEDULE_FIELDS) | {
-        "network_architecture",
-        "output_format",
-        "flash_timestamp",
-        "flash_correlation_beta",
-        "prompt_mode",
-        "video_views",
-        "global_prompt",
-        "action_horizon",
-        "rtc_max_delay",
-        "action_semantics",
-        "sources",
-        "sampling_mode",
-        "sampling_groups",
-        "dataset_roots",
-    }
+    allowed = (
+        set(flash_ui.LEGACY_OPTIONS)
+        | set(TRAIN_INTS + LR_FIELDS + OPT_FIELDS + TEXT_FIELDS + SCHEDULE_FIELDS)
+        | {
+            "network_architecture",
+            "output_format",
+            "flash_timestamp",
+            "flash_correlation_beta",
+            "prompt_mode",
+            "video_views",
+            "global_prompt",
+            "action_horizon",
+            "rtc_max_delay",
+            "action_semantics",
+            "sources",
+            "sampling_mode",
+            "sampling_groups",
+            "dataset_roots",
+        }
+    )
     if unknown := set(values) - allowed:
         raise ValueError(f"不支持的参数: {sorted(unknown)}")
     # Generated files store all values, so behavior does not depend on later environment variables.
@@ -349,9 +360,17 @@ def apply_overrides(config, values: dict):
             asset_id=values["asset_id"],
             network_architecture=values.get("network_architecture"),
             output_format=values.get("output_format"),
+            coefficient_options={k: values[k] for k in flash_ui.LEGACY_OPTIONS if k in values},
         )
     elif any(
-        key in values for key in ("network_architecture", "output_format", "flash_timestamp", "flash_correlation_beta")
+        key in values
+        for key in (
+            *flash_ui.LEGACY_OPTIONS,
+            "network_architecture",
+            "output_format",
+            "flash_timestamp",
+            "flash_correlation_beta",
+        )
     ):
         raise ValueError("独立算法选项仅支持 FLASH")
     source_semantics = (
