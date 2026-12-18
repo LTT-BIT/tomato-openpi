@@ -1,4 +1,4 @@
-"""Independent five-phase in-hand tomato contract; seven-phase experiments stay frozen."""
+"""In-hand harvest cycles. The separate plate-return workflow stays unchanged."""
 
 import json
 from pathlib import Path
@@ -8,6 +8,7 @@ from openpi.subtasks.tomato import SOURCE_STATE_NAMES
 from openpi.subtasks.tomato import input_text
 
 PROFILE = "tomato-in-hand-five-phases-v3"
+# Historical 204/209 releases used one adjustment. Keep their metadata stable.
 SEQUENCE = ("pickup", "harvest", "adjust", "harvest", "return")
 PHASES = ("pickup", "harvest_1", "adjust_in_hand", "harvest_2", "return_stem")
 ACTION_PROMPTS = {
@@ -17,7 +18,8 @@ ACTION_PROMPTS = {
     "return": "Right hand returns the held object to the right plate",
 }
 PROMPTS = tuple(ACTION_PROMPTS[k] for k in SEQUENCE)
-TASKS = tuple(dict.fromkeys(PROMPTS))
+TASKS = tuple(ACTION_PROMPTS.values())
+PHASE_PATTERN = "pickup harvest (adjust harvest)* return"
 CAMERAS = (*tuple(f"observation.images.cam{i}" for i in range(3)), "observation.images.interaction")
 EPISODES = 204
 FRAMES = 588734
@@ -29,14 +31,23 @@ ASSET_ID = VERSION + "_delta_30hz"
 REPO_ID = "fr3_sharpa/" + VERSION
 
 
+def validate_sequence(labels):
+    """Validate workflow order independently of review status and frame boundaries."""
+    if (
+        len(labels) < 3
+        or len(labels) % 2 == 0
+        or labels[0] != "pickup"
+        or labels[-1] != "return"
+        or any(label != ("harvest" if i % 2 else "adjust") for i, label in enumerate(labels[1:-1], 1))
+    ):
+        raise ValueError(f"Expected complete in-hand sequence: {PHASE_PATTERN}, got {labels}")
+
+
 def reviewed_segments(document, length):
     rows = document.get("segments", [])
-    if (
-        document.get("prompt_profile") != PROFILE
-        or document.get("stage") != "coarse"
-        or tuple(r.get("label") for r in rows) != SEQUENCE
-    ):
-        raise ValueError("Reviewed v3 five-phase in-hand template required")
+    if document.get("prompt_profile") != PROFILE or document.get("stage") != "coarse":
+        raise ValueError("Reviewed v3 in-hand coarse annotation required")
+    validate_sequence(tuple(r.get("label") for r in rows))
     end = 0
     for row in rows:
         a, b = row.get("start_frame"), row.get("end_frame")
@@ -73,17 +84,34 @@ def audit_tokens(tokenizer):
     return reports
 
 
+POSITION_NAMES = tuple(name.removesuffix(".position") for name in SOURCE_STATE_NAMES if name.endswith(".position"))
+
+
+def position_only(info):
+    """The native converter stores arm/arm/hand/hand, unlike the policy's canonical 58D order."""
+    features = info["features"]
+    return info.get("robot_type") == "ordinary_native_derived" and all(
+        features[key]["shape"] == [58] and features[key].get("names") == list(POSITION_NAMES)
+        for key in ("observation.state", "action")
+    )
+
+
 def validate_info(info):
     if (
         info.get("fps") != 30
         or info.get("codebase_version") != "v2.1"
-        or info["features"]["observation.state"]["shape"] != [116]
-        or info["features"]["observation.state"].get("names") != list(SOURCE_STATE_NAMES)
-        or info["features"]["action"]["shape"] != [58]
-        or info["features"]["action"].get("names") != list(SOURCE_ACTION_NAMES)
+        or (
+            not position_only(info)
+            and (
+                info["features"]["observation.state"]["shape"] != [116]
+                or info["features"]["observation.state"].get("names") != list(SOURCE_STATE_NAMES)
+                or info["features"]["action"]["shape"] != [58]
+                or info["features"]["action"].get("names") != list(SOURCE_ACTION_NAMES)
+            )
+        )
         or {k for k, v in info["features"].items() if v.get("dtype") == "video"} != set(CAMERAS)
     ):
-        raise ValueError("30Hz four-view named Sharpa state116/action58 schema required")
+        raise ValueError("30Hz four-view named Sharpa state116 or native position58/action58 schema required")
 
 
 _LEGACY = object()

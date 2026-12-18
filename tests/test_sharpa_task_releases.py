@@ -17,7 +17,7 @@ from training_configs.experiments.tomato_sharpa.tasks.dataset import load_releas
 from training_configs.experiments.tomato_sharpa.tasks.profiles import PROFILES
 
 
-def release(tmp_path, profile, *, count=2, views=4, version="release_r1"):
+def release(tmp_path, profile, *, count=2, views=4, version="release_r1", native=False):
     root = tmp_path / version / "data"
     (root / "meta").mkdir(parents=True)
     task = PROFILES[profile]
@@ -38,6 +38,10 @@ def release(tmp_path, profile, *, count=2, views=4, version="release_r1"):
         "total_frames": count * length,
         "data_path": "data/episode_{episode_index:06d}.parquet",
     }
+    if native:
+        info["robot_type"] = "ordinary_native_derived"
+        for key in ("observation.state", "action"):
+            features[key] = {"shape": [58], "names": list(tomato_in_hand.POSITION_NAMES)}
     (root / "meta/info.json").write_text(json.dumps(info))
     (root / "meta/episodes.jsonl").write_text(
         "\n".join(json.dumps({"episode_index": i, "length": length}) for i in range(count))
@@ -226,3 +230,30 @@ def test_saved_paper_recipe_can_return_to_lora_with_new_statistics(monkeypatch, 
     )
     assert restored.model.paper_mode == "timestamp_zscore_arms"
     assert "lora" not in restored.model.paligemma_variant
+
+
+def test_native_position_release_and_joint_order(tmp_path):
+    from scripts.run_training import preflight
+    from training_configs.experiments.tomato_sharpa.tasks.dataset import inspect_dataset
+
+    manifest, root = release(tmp_path, "truss_in_hand", native=True)
+    config = build_config("truss_in_hand", dataset_manifest=manifest)
+    (root / "videos").mkdir()
+    preflight(config, require_norm=False)
+    _, vectors = config.data.create_vector_transforms(config.model)
+    image = np.zeros((4, 4, 3), dtype=np.uint8)
+    q = np.arange(58, dtype=np.float32)
+    sample = {
+        f"observation/{key}": image for key in ("image", "left_wrist_image", "right_wrist_image", "interaction_image")
+    }
+    sample.update({"observation/state": q, "observation/interaction_valid": True, "actions": q[None, :]})
+    result = vectors.inputs[0](sample)
+    expected = np.r_[0:7, 14:36, 7:14, 36:58]
+    np.testing.assert_array_equal(result["state"], expected)
+    np.testing.assert_array_equal(result["actions"][0], expected)
+    path = root / "meta/info.json"
+    info = json.loads(path.read_text())
+    info["features"]["observation.state"]["names"].reverse()
+    path.write_text(json.dumps(info))
+    with pytest.raises(ValueError, match="named Sharpa"):
+        inspect_dataset(root, "truss_in_hand")

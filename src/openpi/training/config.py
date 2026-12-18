@@ -524,12 +524,18 @@ class LeRobotFr3SharpaDataConfig(DataConfigFactory):
 class LeRobotFr3SharpaMultimodalDataConfig(LeRobotFr3SharpaDataConfig):
     """Opt-in converter adapter; legacy measured-only Sharpa recipes stay strict."""
 
+    native_position_only: bool = False
+
     def create_vector_transforms(self, model_config):
         from openpi.policies.fr3_sharpa_multimodal_policy import Fr3SharpaMultimodalInputs
 
         repack, vectors = super().create_vector_transforms(model_config)
         return repack, dataclasses.replace(
-            vectors, inputs=[Fr3SharpaMultimodalInputs(model_config.model_type), *vectors.inputs[1:]]
+            vectors,
+            inputs=[
+                Fr3SharpaMultimodalInputs(model_config.model_type, native_position_only=self.native_position_only),
+                *vectors.inputs[1:],
+            ],
         )
 
 
@@ -557,7 +563,13 @@ class LeRobotFr3SharpaCropDataConfig(LeRobotFr3SharpaMultimodalDataConfig):
         }
         return dataclasses.replace(
             repack, inputs=[_transforms.RepackTransform(mapping), *repack.inputs[1:]]
-        ), dataclasses.replace(vectors, inputs=[Fr3SharpaCropInputs(model_config.model_type), *vectors.inputs[1:]])
+        ), dataclasses.replace(
+            vectors,
+            inputs=[
+                Fr3SharpaCropInputs(model_config.model_type, native_position_only=self.native_position_only),
+                *vectors.inputs[1:],
+            ],
+        )
 
 
 @dataclasses.dataclass(frozen=True)

@@ -6,6 +6,7 @@ from pathlib import Path
 
 from openpi.policies.fr3_sharpa_multimodal_policy import SOURCE_ACTION_NAMES
 from openpi.policies.fr3_sharpa_multimodal_policy import SOURCE_STATE_NAMES
+from openpi.subtasks import tomato_in_hand
 from training_configs.experiments.tomato_sharpa.tasks.profiles import PROFILES
 
 SCHEMA = "sharpa_tomato_dataset_v1"
@@ -25,7 +26,10 @@ def inspect_dataset(root, profile):
     episodes = [json.loads(line) for line in (root / "meta/episodes.jsonl").read_text().splitlines() if line]
     tasks = [json.loads(line) for line in (root / "meta/tasks.jsonl").read_text().splitlines() if line]
     features = info["features"]
-    if (
+    native = profile == "truss_in_hand" and tomato_in_hand.position_only(info)
+    if native:
+        tomato_in_hand.validate_info(info)
+    elif (
         info.get("codebase_version") != "v2.1"
         or info.get("fps") != 30
         or features["observation.state"]["shape"] != [116]
@@ -70,6 +74,7 @@ def inspect_dataset(root, profile):
         if mask is None:
             raise ValueError("Four-view input requires an explicit interaction availability/validity mask")
     return {
+        **({"native_position_only": True} if native else {}),
         "root": str(root),
         "episodes": len(episodes),
         "frames": sum(lengths),
@@ -85,7 +90,6 @@ def stage_files(root, profile):
     import pyarrow.parquet as pq
 
     from openpi.subtasks import tomato
-    from openpi.subtasks import tomato_in_hand
 
     contract = tomato_in_hand if profile == "truss_in_hand" else tomato
     root = Path(root)
@@ -102,15 +106,22 @@ def stage_files(root, profile):
         parquet = root / info["data_path"].format(
             episode_chunk=episode // info.get("chunks_size", 1000), episode_index=episode
         )
-        table = pq.read_table(parquet, columns=["task_index", "frame_index", "episode_index"])
+        columns = ["task_index", "frame_index", "episode_index"]
+        if profile == "truss_in_hand" and "coarse_phase_index" in info["features"]:
+            columns.append("coarse_phase_index")
+        table = pq.read_table(parquet, columns=columns)
         if len(table) != row["length"] or table["frame_index"].to_pylist() != list(range(row["length"])):
             raise ValueError("Prepared episode rows differ from reviewed boundaries")
         if set(table["episode_index"].to_pylist()) != {episode}:
             raise ValueError("Prepared episode identity changed")
         ids = table["task_index"].to_numpy()
-        for segment in segments:
+        phases = table["coarse_phase_index"].to_numpy() if "coarse_phase_index" in columns else None
+        for index, segment in enumerate(segments):
+            span = slice(segment["start_frame"], segment["end_frame"])
+            if phases is not None and not np.all(phases[span] == index):
+                raise ValueError("Per-frame coarse_phase_index differs from the reviewed segment order")
             prompt = contract.ACTION_PROMPTS[segment["label"]]
-            if not np.all(ids[segment["start_frame"] : segment["end_frame"]] == tasks.index(prompt)):
+            if not np.all(ids[span] == tasks.index(prompt)):
                 raise ValueError("Per-frame task_index differs from the reviewed phase prompt")
         files.extend((annotation.resolve(), parquet.resolve()))
     return files
@@ -149,6 +160,8 @@ def load_release(path, profile, expected_sha256=None):
         if digest(filename) != expected:
             raise ValueError(f"Dataset release file changed: {filename}")
     inspected = inspect_dataset(root, profile)
+    if release.get("native_position_only", False) is not inspected.get("native_position_only", False):
+        raise ValueError("Release joint layout differs from prepared data")
     for key, value in inspected.items():
         if release.get(key) != value:
             raise ValueError(f"Dataset release {key} differs from prepared data")

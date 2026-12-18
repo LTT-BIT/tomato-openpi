@@ -135,6 +135,10 @@ baseline 默认基础权重为服务器路径 `/mnt/data/public_ckpt/pi05/pi05_b
 | 整串采摘 · 托盘调整 | `training_configs.experiments.tomato_sharpa.tasks.truss_plate` |
 | 整串采摘 · 手中调整 | `training_configs.experiments.tomato_sharpa.tasks.truss_in_hand` |
 
+手中调整任务允许每条示范有不同的段数。完整顺序为 `pickup → harvest → (adjust → harvest) × N → return`，N 可以为零。每段须人工确认、连续覆盖全部帧，沿用 v3 的四条英文指令。逐帧 `task_index` 标识动作类别，`coarse_phase_index` 从 0 开始记录本条示范的段序。新副本的 `bundle.json` 在 `mapping[].sequence` 中保存每条实际顺序。缺少末尾放回的录制需单独复核，不自动补段。
+
+四路数据支持旧版 116 维状态和 `ordinary_native_derived` 的 58 维位置状态。发布时核对关节名称与顺序，两种格式分别准备训练副本，使用独立版本和归一化统计。两者均向策略提供相同顺序的 58 维位置。准备流程仍要求来源绑定、ROI 复核及正式标注，不能直接使用 `coarse_drafts`。
+
 完整的数据发布、统计、配置选项和历史兼容说明见 [Sharpa训练说明](training_configs/experiments/tomato_sharpa/README.md)。`baseline/` 下两份Sharpa配置仅保留为普通训练参考，日常界面通过上述流程入口选择全参／LoRA，不重复列出。
 
 ## π0.5 全参微调加入 Train RTC

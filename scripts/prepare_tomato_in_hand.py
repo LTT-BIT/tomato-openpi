@@ -1,4 +1,4 @@
-"""Prepare a new five-phase Sharpa release without encoding dataset size in code."""
+"""Prepare a new variable-phase Sharpa release without encoding dataset size in code."""
 
 import argparse
 import copy
@@ -30,13 +30,14 @@ def materialize(selection, output, tokenizer):
         or selection.get("profile") != contract.PROFILE
         or sum(row["length"] for row in selection["episodes"]) != selection["frames"]
     ):
-        raise ValueError("Verified five-phase frozen selection required")
+        raise ValueError("Verified variable-phase frozen selection required")
     output = output.resolve()
     roots = [Path(r["source_dataset"]).resolve() for r in selection["episodes"]]
     if any(output.is_relative_to(r) or r.is_relative_to(output) for r in roots):
         raise ValueError("Training output must be separate from sources")
     budget = contract.audit_tokens(tokenizer)
     physical = {"observation.state": [], "action": []}
+    state_layouts = set()
     mappings = []
     episodes = []
     episode_stats = []
@@ -51,6 +52,9 @@ def materialize(selection, output, tokenizer):
             ep = row["episode_index"]
             info = json.loads((root / "meta/info.json").read_text())
             contract.validate_info(info)
+            state_layouts.add(contract.position_only(info))
+            if len(state_layouts) > 1:
+                raise ValueError("Mixed physical state layouts require separate releases")
             if (
                 digest(row["annotation"]) != row["annotation_sha256"]
                 or digest(root / "roi_manifest.json") != row["roi_manifest_sha256"]
@@ -119,10 +123,14 @@ def materialize(selection, output, tokenizer):
                 arrays.append(value)
                 per_episode[k] = stats([value])
             episode_stats.append({"episode_index": ep, "stats": per_episode})
-            entry = {**row["entry"], "episode_index": ep, "tasks": list(contract.TASKS)}
+            sequence = tuple(r["label"] for r in segments)
+            episode_tasks = list(dict.fromkeys(r["text"] for r in segments))
+            entry = {**row["entry"], "episode_index": ep, "tasks": episode_tasks}
             entry.pop("task_index", None)
             episodes.append(entry)
-            mappings.append({k: v for k, v in row.items() if k != "entry"})
+            mapping = {k: v for k, v in row.items() if k != "entry"}
+            mapping["sequence"] = sequence
+            mappings.append(mapping)
             annotation_snapshots.append((doc, annotation))
             offset += len(table)
             print(f"Materialized {ep + 1}/{episodes_count}", flush=True)
@@ -167,8 +175,7 @@ def materialize(selection, output, tokenizer):
             "profile": contract.PROFILE,
             "episodes": episodes_count,
             "frames": offset,
-            "phases": contract.PHASES,
-            "sequence": contract.SEQUENCE,
+            "phase_pattern": contract.PHASE_PATTERN,
             "prompts": contract.TASKS,
             "token_budget": budget,
             "data_policy": "all_sources",
@@ -183,6 +190,8 @@ def materialize(selection, output, tokenizer):
             "training_ready": False,
             "training_started": False,
         }
+        if all(m["sequence"] == contract.SEQUENCE for m in mappings):
+            bundle.update(phases=contract.PHASES, sequence=contract.SEQUENCE)
         write_json(stage / "bundle.json", bundle)
     return bundle
 

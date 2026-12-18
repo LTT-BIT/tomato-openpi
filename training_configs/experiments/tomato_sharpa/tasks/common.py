@@ -74,6 +74,7 @@ def build_config(profile, *, dataset_manifest=None, method="fullft", expected_sh
             base,
             data=replace(
                 base.data,
+                native_position_only=release.get("native_position_only", False),
                 extra_delta_transform=release["action_semantics"] == "delta",
                 interaction_mask_key=release["interaction_mask_key"] or "observation.interaction_valid",
             ),
@@ -88,6 +89,13 @@ def build_config(profile, *, dataset_manifest=None, method="fullft", expected_sh
             "source_datasets": release["sources"],
             "offline_roi_uses_future_annotation": release.get("offline_roi_uses_future_annotation", False),
         }
+        if release.get("native_position_only"):
+            metadata.update(
+                raw_state_dims=[58],
+                source_state_joint_names=list(tomato_in_hand.POSITION_NAMES),
+                source_action_joint_names=list(tomato_in_hand.POSITION_NAMES),
+                stored_only_modalities=["audit"],
+            )
     else:
         base = initial_config(profile)
         views = 3 if profile == "single_pick" else 4
@@ -140,6 +148,7 @@ def build_config(profile, *, dataset_manifest=None, method="fullft", expected_sh
                 "training_method": method,
                 "goal": task.goal,
                 "phases": list(task.phases),
+                **({"phase_pattern": tomato_in_hand.PHASE_PATTERN} if profile == "truss_in_hand" else {}),
                 "action_prompts": task.action_prompts,
                 "available_video_views": list(range(3, views + 1)),
                 "camera_keys": list(tomato_in_hand.CAMERAS[:views]),

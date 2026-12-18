@@ -438,3 +438,69 @@ def test_generic_preparation_is_independent_of_legacy_counts(tmp_path, frozen, m
     assert result["episodes"] == 2
     assert result["frames"] == 20
     assert result["version"] == "hand_release_r2"
+
+
+@pytest.mark.parametrize("cycles", [0, 1, 2, 4, 8])
+def test_in_hand_repeated_harvest(cycles):
+    doc = document()
+    labels = ["pickup", "harvest"] + ["adjust", "harvest"] * cycles + ["return"]
+    doc["segments"] = [
+        {"label": k, "text": c.ACTION_PROMPTS[k], "start_frame": i, "end_frame": i + 1, "reviewed": True}
+        for i, k in enumerate(labels)
+    ]
+    assert c.reviewed_segments(doc, len(labels)) == doc["segments"]
+    doc["segments"].pop()
+    with pytest.raises(ValueError, match="complete in-hand"):
+        c.reviewed_segments(doc, len(labels) - 1)
+
+
+@pytest.mark.parametrize(
+    "labels",
+    [
+        ("pickup", "adjust", "return"),
+        ("pickup", "harvest", "harvest", "adjust", "return"),
+        ("pickup", "harvest", "return", "harvest", "return"),
+        ("harvest", "adjust", "harvest"),
+    ],
+)
+def test_invalid_in_hand_order(labels):
+    with pytest.raises(ValueError, match="complete in-hand"):
+        c.validate_sequence(labels)
+
+
+def test_mixed_phase_counts_keep_four_prompts(tmp_path, frozen):
+    from scripts.prepare_tomato_in_hand import materialize as prepare
+    from training_configs.experiments.tomato_sharpa.tasks.dataset import stage_files
+
+    selection, root = frozen
+    row = selection["episodes"][1]
+    path = Path(row["annotation"])
+    doc = json.loads(path.read_text())
+    labels = ["pickup", "harvest", "adjust", "harvest", "adjust", "harvest", "return"]
+    doc["segments"] = [
+        {
+            "label": k,
+            "text": c.ACTION_PROMPTS[k],
+            "start_frame": i,
+            "end_frame": i + 1 if i < 6 else 10,
+            "reviewed": True,
+        }
+        for i, k in enumerate(labels)
+    ]
+    write_json(path, doc)
+    row["annotation_sha256"] = digest(path)
+    bundle = prepare(selection, tmp_path / "cycles", Tokenizer())
+    assert "sequence" not in bundle
+    assert [len(m["sequence"]) for m in bundle["mapping"]] == [5, 7]
+    data = tmp_path / "cycles/b_coarse"
+    parquet = data / "data/chunk-000/episode_000001.parquet"
+    table = pq.read_table(parquet)
+    assert table["task_index"].to_pylist() == [0, 1, 2, 1, 2, 1, 3, 3, 3, 3]
+    assert table["coarse_phase_index"].to_pylist() == [0, 1, 2, 3, 4, 5, 6, 6, 6, 6]
+    assert parquet in stage_files(data, "truss_in_hand")
+    pq.write_table(
+        table.set_column(table.schema.get_field_index("coarse_phase_index"), "coarse_phase_index", pa.array([0] * 10)),
+        parquet,
+    )
+    with pytest.raises(ValueError, match="coarse_phase_index"):
+        stage_files(data, "truss_in_hand")
