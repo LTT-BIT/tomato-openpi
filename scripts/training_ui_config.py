@@ -106,6 +106,7 @@ def legacy_catalog():
         "in_hand204_current_rgb",
         "in_hand204_b_three_rgb",
         "in_hand209_b_crop_wrist_occ",
+        "in_hand204_b_crop_wrist_occ_v2",
     )
     return [
         {

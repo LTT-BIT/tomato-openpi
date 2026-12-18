@@ -31,6 +31,72 @@ from openpi.subtasks.tomato_in_hand import ACTION_PROMPTS
 
 DEFAULT_HARVEST_PROMPTS: tuple[str, ...] = (ACTION_PROMPTS["harvest"],)
 
+# Standard Franka FR3 modified DH parameters (Craig convention): (a, d, alpha) for joints 1..7 + flange.
+_FR3_MDH: tuple[tuple[float, float, float], ...] = (
+    (0.0, 0.333, 0.0),
+    (0.0, 0.0, -np.pi / 2.0),
+    (0.0, 0.316, np.pi / 2.0),
+    (0.0825, 0.0, np.pi / 2.0),
+    (-0.0825, 0.384, -np.pi / 2.0),
+    (0.0, 0.0, np.pi / 2.0),
+    (0.088, 0.0, np.pi / 2.0),
+    (0.0, 0.107, 0.0),
+)
+
+# Verified rigid transform T_left_fr3_link0_right_fr3_link0 = T_L0_cam0 @ T_cam0_R0
+# from ChArUco eye-to-hand calibrations (2026-11-18, RMSE 0.58-1.30 mm).
+DEFAULT_T_LEFT_BASE_RIGHT_BASE: tuple[tuple[float, float, float, float], ...] = (
+    (0.4736867013, 0.5081013391, -0.7193427126, -0.1708978333),
+    (-0.5024946199, -0.5148629354, -0.6945612391, -0.1624703669),
+    (-0.7232703962, 0.6904702651, 0.0114344638, -0.2327763838),
+    (0.0, 0.0, 0.0, 1.0),
+)
+
+
+def fr3_palm_position_m(q7: np.ndarray, *, palm_z_offset_m: float = 0.18) -> np.ndarray:
+    """Analytic Franka FR3 forward kinematics returning palm center (x, y, z) in arm base frame."""
+    t_mat = np.eye(4, dtype=np.float64)
+    for i in range(7):
+        a, d, alpha = _FR3_MDH[i]
+        theta = float(q7[i])
+        ct, st = np.cos(theta), np.sin(theta)
+        ca, sa = np.cos(alpha), np.sin(alpha)
+        step = np.array(
+            [
+                [ct, -st, 0.0, a],
+                [st * ca, ct * ca, -sa, -d * sa],
+                [st * sa, ct * sa, ca, d * ca],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+            dtype=np.float64,
+        )
+        t_mat = t_mat @ step
+    # Flange offset along Z (0.107m) + Sharpa palm offset along flange +Z.
+    return (t_mat @ np.array([0.0, 0.0, _FR3_MDH[7][1] + palm_z_offset_m, 1.0], dtype=np.float64))[:3]
+
+
+def bimanual_palm_distance_m(
+    state: np.ndarray,
+    *,
+    t_left_base_right_base: tuple[tuple[float, float, float, float], ...] = DEFAULT_T_LEFT_BASE_RIGHT_BASE,
+    left_arm_slice: tuple[int, int] = (0, 7),
+    right_arm_slice: tuple[int, int] = (29, 36),
+    palm_z_offset_m: float = 0.18,
+) -> float | None:
+    """Compute 3D Euclidean distance (meters) between left and right Sharpa palm centers in left_fr3_link0."""
+    arr = np.asarray(state, dtype=np.float64)
+    if arr.ndim != 1 or arr.shape[0] < max(left_arm_slice[1], right_arm_slice[1]):
+        return None
+    q_left = arr[left_arm_slice[0] : left_arm_slice[1]]
+    q_right = arr[right_arm_slice[0] : right_arm_slice[1]]
+    if not (np.isfinite(q_left).all() and np.isfinite(q_right).all()):
+        return None
+    p_left = fr3_palm_position_m(q_left, palm_z_offset_m=palm_z_offset_m)
+    p_right_r0 = fr3_palm_position_m(q_right, palm_z_offset_m=palm_z_offset_m)
+    t_lr = np.asarray(t_left_base_right_base, dtype=np.float64)
+    p_right_l0 = (t_lr @ np.array([p_right_r0[0], p_right_r0[1], p_right_r0[2], 1.0], dtype=np.float64))[:3]
+    return float(np.linalg.norm(p_left - p_right_l0))
+
 # Per-process / per-worker RNG registry so the frozen dataclass remains hashable & picklable.
 _WORKER_RNGS: dict[tuple[int, int, int], np.random.Generator] = {}
 
@@ -243,6 +309,9 @@ class HarvestWristOcclusion(transforms.DataTransformFn):
     left_cutout_area_range: tuple[float, float] = (0.06, 0.15)
     # Optional directory of real zero-tomato right-wrist occlusion patches.
     palm_patch_dir: str | None = None
+    # Optional 3D bimanual proximity gate (meters): when set, right-wrist occlusion is allowed ONLY
+    # when the left and right Sharpa palms are within this 3D distance (protects approach depth cues).
+    max_hand_distance_m: float | None = None
     # Key names inside `data["image"]` and `data["image_mask"]`.
     right_wrist_key: str = "right_wrist_0_rgb"
     left_wrist_key: str = "left_wrist_0_rgb"
@@ -259,6 +328,17 @@ class HarvestWristOcclusion(transforms.DataTransformFn):
             raise ValueError("left_blur_prob + left_cutout_prob must be <= 1.0")
         if self.gate_red_min_ratio < 0.0 or self.gate_red_min_ratio > 1.0:
             raise ValueError("gate_red_min_ratio must be in [0, 1]")
+        if self.max_hand_distance_m is not None and self.max_hand_distance_m <= 0.0:
+            raise ValueError("max_hand_distance_m must be positive when set")
+
+    def _passes_proximity_gate(self, data: dict) -> bool:
+        if self.max_hand_distance_m is None:
+            return True
+        state = data.get("state")
+        if state is None:
+            return False
+        dist_m = bimanual_palm_distance_m(state)
+        return dist_m is not None and dist_m <= self.max_hand_distance_m
 
     def _passes_visibility_gate(self, images: dict[str, np.ndarray], masks: dict[str, Any]) -> bool:
         if self.interaction_key not in images:
@@ -287,8 +367,12 @@ class HarvestWristOcclusion(transforms.DataTransformFn):
         out_masks = dict(masks) if isinstance(masks, dict) else masks
         changed = False
 
-        # 1. Right wrist: gated by 4th ROI visibility; image_mask ALWAYS kept True.
-        if self.right_wrist_key in out_images and self._passes_visibility_gate(out_images, out_masks):
+        # 1. Right wrist: gated by 4th ROI visibility (+ optional 3D proximity); image_mask ALWAYS True.
+        if (
+            self.right_wrist_key in out_images
+            and self._passes_visibility_gate(out_images, out_masks)
+            and self._passes_proximity_gate(data)
+        ):
             u_right = float(rng.random())
             if u_right < self.right_full_prob + self.right_partial_prob:
                 patch_bank = _load_patch_bank(self.palm_patch_dir) if self.palm_patch_dir else ()

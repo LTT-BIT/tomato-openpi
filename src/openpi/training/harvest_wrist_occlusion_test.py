@@ -13,6 +13,7 @@ from openpi.training import config as cfg
 from openpi.training import data_loader
 from openpi.training import reproducibility
 from openpi.training.harvest_wrist_occlusion import HarvestWristOcclusion
+from openpi.training.harvest_wrist_occlusion import bimanual_palm_distance_m
 from openpi.training.harvest_wrist_occlusion import is_letterbox_fallback
 from openpi.training.harvest_wrist_occlusion import reset_worker_rngs
 from openpi.training.harvest_wrist_occlusion import tomato_red_ratio
@@ -299,3 +300,52 @@ def test_gate1_attention_probe_and_counterfactual_on_dummy_pi05(tmp_path):
     gate1.render_attention_overlay_sheet(dummy_imgs, attn, attn, ["f0", "f1"], out_png)
     assert out_png.is_file()
     assert out_png.stat().st_size > 1000
+
+
+def test_3d_bimanual_proximity_gate_blocks_approach_and_allows_close_in():
+    """Verify FR3 FK + calibrated T_L0_R0 3D distance gate protects approach and allows close-in."""
+    reset_worker_rngs()
+    # Real close-in grasp joint angles (A/ep006:f332) vs real basket/approach joint angles (A/ep036:f910)
+    q_right_hold = np.array([-0.15, 0.72, 0.95, -2.05, 2.65, 3.65, 2.15], dtype=np.float32)
+    q_left_close = np.array([0.15, 0.90, -0.94, -2.09, -2.81, 3.64, -2.17], dtype=np.float32)
+    q_left_far = np.array([0.06, 0.83, -1.05, -1.65, -1.72, 3.32, -1.60], dtype=np.float32)
+
+    state_close = np.zeros(58, dtype=np.float32)
+    state_close[0:7] = q_left_close
+    state_close[29:36] = q_right_hold
+
+    state_far = np.zeros(58, dtype=np.float32)
+    state_far[0:7] = q_left_far
+    state_far[29:36] = q_right_hold
+
+    d_close = bimanual_palm_distance_m(state_close)
+    d_far = bimanual_palm_distance_m(state_far)
+    assert d_close is not None
+    assert d_far is not None
+    assert d_close < d_far - 0.15
+
+    # Threshold right between close and far
+    thr = 0.5 * (d_close + d_far)
+    aug = HarvestWristOcclusion(
+        seed=55,
+        max_hand_distance_m=thr,
+        right_full_prob=1.0,
+        right_partial_prob=0.0,
+        left_blur_prob=0.0,
+        left_cutout_prob=0.0,
+    )
+
+    sample_close = {**_make_sample(ACTION_PROMPTS["harvest"], roi_red_fraction=0.05), "state": state_close}
+    out_close = aug(sample_close)
+    assert not np.array_equal(out_close["image"]["right_wrist_0_rgb"], sample_close["image"]["right_wrist_0_rgb"])
+    assert bool(out_close["image_mask"]["right_wrist_0_rgb"]) is True
+
+    sample_far = {**_make_sample(ACTION_PROMPTS["harvest"], roi_red_fraction=0.05), "state": state_far}
+    out_far = aug(sample_far)
+    assert np.array_equal(out_far["image"]["right_wrist_0_rgb"], sample_far["image"]["right_wrist_0_rgb"])
+
+    # Missing state fails closed (never occludes right wrist)
+    sample_no_state = _make_sample(ACTION_PROMPTS["harvest"], roi_red_fraction=0.05)
+    out_no_state = aug(sample_no_state)
+    assert np.array_equal(out_no_state["image"]["right_wrist_0_rgb"], sample_no_state["image"]["right_wrist_0_rgb"])
+
