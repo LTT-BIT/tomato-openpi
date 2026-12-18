@@ -19,6 +19,8 @@ from openpi.shared.flash_delta_t3 import correlation
 from openpi.shared.flash_delta_t3 import encode
 from openpi.shared.local_storage import new_artifact_directory
 from openpi.training import flash_native as native
+from openpi.training.flash_inputs import action_indices
+from openpi.training.flash_inputs import stage_ends
 
 
 def enabled(config):
@@ -155,10 +157,11 @@ def action_statistics(config, train, staging, *, batch_size):
     count, cursor = 0, 0
     mean, m2 = np.zeros((50, 58)), np.zeros((50, 58))
     for record in train:
-        actions, states, _ = native.read_numeric(record)
+        actions, states, tasks = native.read_numeric(record)
+        ends = stage_ends(record, tasks)
         for offset in range(0, record["rows"] - 58, batch_size):
             ticks = np.arange(offset, min(offset + batch_size, record["rows"] - 58)) + 7
-            target = actions[ticks[:, None] + np.arange(50)]
+            target = actions[action_indices(ticks, ends, flash=False)]
             if config.model.delta:
                 target = target - np.where(MASK, states[ticks, None, :], 0)
             values = target.astype(np.float64)
@@ -212,7 +215,9 @@ def action_statistics(config, train, staging, *, batch_size):
         "flatten_order": "time-major",
         "training_windows": count,
         "correlation_windows": len(chosen),
-        "quantile_scope": "all_train_complete_action_windows" if config.model.delta else "all_train_action_frames",
+        "quantile_scope": "all_train_complete_action_windows"
+        if config.model.delta
+        else ("stage_held_train_windows" if "prompt_segments" in train[0] else "all_train_action_frames"),
         "sha256": sha(staging / "flash_t3.npz"),
         "normalization_sha256": sha(staging / "norm_stats.json"),
         "seal_sha256": sha(staging / "flash_seal.json"),
@@ -253,11 +258,12 @@ def prepare_coefficients(config, train, staging, *, batch_size):
     histories = []
     cursor = 0
     for record in train:
-        actions, states, _ = native.read_numeric(record)
+        actions, states, tasks = native.read_numeric(record)
+        ends = stage_ends(record, tasks)
         for offset in range(0, record["rows"] - 58, batch_size):
             ticks = np.arange(offset, min(offset + batch_size, record["rows"] - 58)) + 7
             anchors = states[ticks]
-            target = actions[ticks[:, None] + np.arange(-2, 52)]
+            target = actions[action_indices(ticks, ends, flash=True)]
             if config.model.delta:
                 target = target - np.where(MASK, anchors[:, None, :], 0)
             sums += target.sum(0, dtype=np.float64)
@@ -316,7 +322,9 @@ def prepare_coefficients(config, train, staging, *, batch_size):
         "history_reg_lambda": config.model.history_reg_lambda,
         "training_windows": count,
         "correlation_windows": len(histories),
-        "quantile_scope": "uniform_training_windows_max20000" if config.model.delta else "all_train_action_frames",
+        "quantile_scope": "uniform_training_windows_max20000"
+        if config.model.delta
+        else ("stage_held_train_windows" if "prompt_segments" in train[0] else "all_train_action_frames"),
         "sha256": sha(staging / "flash_t3.npz"),
         "normalization_sha256": sha(staging / "norm_stats.json"),
         "seal_sha256": sha(staging / "flash_seal.json"),

@@ -419,12 +419,16 @@ bash scripts/python.sh -m scripts.run_training "$MODULE" --ui-run mamba.json --w
 
 动作表示 × 时域归一化 × 相关噪声共 8 种组合，均支持三路 / 四路和单一 / 阶段 Prompt。模型内部只在 Delta 模式减去当前 state，并在输出时加回；原始数据始终读取物理 Absolute，不在数据适配器重复做 Delta。关闭两个 T3 开关不会自动改变动作表示。54 点为目标 ticks -2..51，8 帧实测历史 -7..0 使用原 FLASH history fit 的虚拟 ticks -1..6，stride=1、RTC=0 不变。相关矩阵从所选动作表示和归一化后的训练历史系数估计，维度由有效系数数目确定。
 
-未启用两项 T3 的 Absolute 使用原 FLASH 模型；其他组合使用带显式 `delta`、`timestamp`、`correlation_beta` 的扩展模型。Absolute 模式始终保留训练动作全量帧的 quantile，确保只打开相关噪声时不同时改变归一化；Delta 的 quantile 使用种子固定、最多 20000 个均匀无放回训练窗口。时域均值和方差覆盖全部训练合法窗口，分组独立验证时不拟合留出源。算法资产版本 `flash-action-t3-time-v2` 显式绑定动作表示、归一化和噪声，无法跨组合复用统计或恢复优化器；GUI 修改后自动生成新的实验名和独立统计目录。不能复用 main 的 50×58 T3 统计。
+未启用两项 T3 的 Absolute 使用原 FLASH 模型；其他组合使用带显式 `delta`、`timestamp`、`correlation_beta` 的扩展模型。Absolute 模式按当前 Prompt 的取样规则计算 quantile，确保只打开相关噪声时不同时改变归一化；Delta 的 quantile 使用种子固定、最多 20000 个均匀无放回训练窗口。时域均值和方差覆盖全部训练合法窗口，分组独立验证时不拟合留出源。算法资产版本 `flash-action-t3-time-v2` 显式绑定动作表示、归一化和噪声，无法跨组合复用统计或恢复优化器；GUI 修改后自动生成新的实验名和独立统计目录。不能复用 main 的 50×58 T3 统计。
 
 新配置由用户选择来源，默认全部所选源参加训练，batch512、8000步、每2000步保存，评估属于训练内监测。GUI 选择并保存后无需额外命令行参数；CLI 可在配置中设置扩展模型的三个字段。新组合的软件检查不代表完整模型多卡显存、吞吐或实机验证完成。
 
 
 ### FLASH 的 Prompt 与三路 / 四路输入
+
+多阶段 Prompt 自动启用阶段末帧保持，无需新增开关。按当前标注段的右开边界截断未来目标，缺少标注时按连续相同的 `task_index` 分段。若本阶段含当前帧还剩 20 帧，50 步目标取这 20 帧，再重复最后一个绝对动作 30 次，之后才计算双臂 Delta。FLASH 额外的末尾两个边界点同样保持，前两个上下文点和 8 帧实测历史不变。单一整体 Prompt 保留连续动作。
+
+两种专家共享这套取样。多阶段 Absolute 分位数按合法训练窗口中各帧出现的次数计算，FLASH 用 54 点，π0.5 用 50 点。T3 时域统计及 π0.5 动作相关噪声使用保持后的目标。FLASH 相关噪声仍由归一化后的真实历史系数估计。多阶段输入契约新增 `hold_last_absolute_action_v1`，请使用新统计目录和新实验名。旧多阶段任务应使用原版本续训。
 
 在训练页「03 算法设置」选择「单一整体 Prompt」或「多个阶段 Prompt」，以及三路 RGB 或增加 interaction 局部图的四路 RGB。适用于 FLASH 所有选项组合和同数据 π0.5 对照；单一模式使用填写的完整英文指令，切换到阶段模式后保留该文本。阶段模式按当前帧从每个源目录的 `annotations/subtasks/coarse/episode_*.json`（旧目录为 `annotations/episode_*.json`）读取指令，缺少该 episode 的标注时读取其 `task_index` 对应的 `meta/tasks.jsonl`。标注在初始化时解析并校验连续覆盖，不在每步重复读盘；不是按未来目标帧选择 Prompt。
 

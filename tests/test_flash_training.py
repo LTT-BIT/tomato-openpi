@@ -257,10 +257,16 @@ def test_all_sources_train_and_monitor_without_holdout(prepared, tmp_path):
     assert int(d.ends[-1]) == 6 * (80 - 58)
     assert len({d.index(i)["id"] for i in range(int(d.ends[-1]))}) == 6
     assert {w["id"] for w in d.validation} <= set(d.records)
-    # Norm statistics include all six episodes, rather than the old holdout split.
+    # Stage statistics include every legal 54-point window from all six episodes.
     actions = np.concatenate([d.window({"id": r["id"], "start": 7})[1] for r in d.train])
     assert np.isfinite(actions).all()
-    expected = np.concatenate([np.asarray(pq.read_table(r["path"])["action"].to_pylist()) for r in d.train])
+    expected = np.concatenate(
+        [
+            np.asarray(pq.read_table(r["path"])["action"].to_pylist())[t - 2 : t + 52]
+            for r in d.train
+            for t in range(7, r["rows"] - 51)
+        ]
+    )
     np.testing.assert_allclose(d.stats["actions"].mean, expected.mean(axis=0), atol=1e-6)
     with pytest.raises(ValueError, match="policy changed"):
         preflight(replace(config, policy_metadata={**config.policy_metadata, "data_policy": "source_holdout"}))

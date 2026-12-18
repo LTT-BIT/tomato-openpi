@@ -98,6 +98,11 @@ def test_cached_prompt_boundaries_and_model_preprocessing(mode, views, tmp_path,
     second = dataset.window({**index, "start": 20})
     expected = ("Grasp the truss", "Pick the tomato") if mode == "stage" else ("Complete the full tomato task",) * 2
     assert (first[-1], second[-1]) == expected
+    actions = dataset.numeric[record["id"]][0]
+    np.testing.assert_array_equal(
+        first[1], actions[np.minimum(np.arange(17, 71), 19)] if mode == "stage" else actions[17:71]
+    )
+    np.testing.assert_array_equal(second[1], actions[18:72])
 
     # Constructed worker observations never re-read annotations or numeric parquet.
     class Tokenizer:
@@ -184,3 +189,49 @@ def test_shared_memory_environment(monkeypatch):
     assert env["CUDA_VISIBLE_DEVICES"] == "2,3"
     assert "JAX_PLATFORM_NAME" not in env
     assert all(env[k] == v for k, v in common.CUDA_MEMORY_SETTINGS.items())
+
+
+def test_recurring_task_boundaries():
+    from openpi.training.flash_inputs import action_indices
+    from openpi.training.flash_inputs import stage_ends
+
+    tasks = np.repeat([0, 1, 0], 30)
+    ends = stage_ends({"rows": 90, "prompt_segments": []}, tasks)
+    np.testing.assert_array_equal(ends, [30, 60, 90])
+    np.testing.assert_array_equal(action_indices(np.array([10]), ends, flash=False)[0], np.r_[10:30, np.full(30, 29)])
+    assert stage_ends({}, tasks) is None
+
+
+@pytest.mark.parametrize("output", ["flash", "pi05"])
+@pytest.mark.parametrize("action", ["absolute", "delta"])
+def test_stage_hold_statistics_and_targets(tmp_path, output, action):
+    from test_hybrid_training import build_case
+
+    from openpi.shared.flash_delta_t3 import MASK
+    from openpi.training.flash_delta_t3_data import load
+
+    base, _ = annotated(tmp_path)
+    cfg = build_case(base, "mamba", output, action, timestamp=True, beta=0.5)
+    ds = native.NativeDataset(cfg)
+    targets = []
+    for rec in ds.train:
+        actions, states, _ = native.read_numeric(rec)
+        for start in range(7, rec["rows"] - 51):
+            h, y, _, _ = ds.window({"id": rec["id"], "start": start})
+            idx = np.arange(start - 2, start + 52)
+            if start < 20:
+                idx = np.minimum(idx, 19)
+            np.testing.assert_array_equal(y, actions[idx])
+            np.testing.assert_array_equal(h, states[start - 7 : start + 1])
+            targets.append(y if output == "flash" else y[2:52])
+    values = np.stack(targets)
+    q = np.quantile(values, [0.01, 0.99], axis=(0, 1))
+    np.testing.assert_allclose([ds.stats["actions"].q01, ds.stats["actions"].q99], q, atol=1e-7)
+    if action == "delta":
+        anchors = np.stack(
+            [ds.window({"id": r["id"], "start": t})[2] for r in ds.train for t in range(7, r["rows"] - 51)]
+        )
+        values = values - np.where(MASK, anchors[:, None, :], 0)
+    arrays = load(cfg.model)
+    np.testing.assert_allclose(arrays["mean"], values.astype(float).mean(0), atol=1e-6)
+    np.testing.assert_allclose(arrays["std"], values.astype(float).std(0), atol=1e-6)

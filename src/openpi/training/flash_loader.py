@@ -66,6 +66,7 @@ class WorkerDataset:
         state["dataset"] = copy.copy(self.dataset)
         state["dataset"].tokenizer = None
         state["dataset"].numeric = {}
+        state["dataset"].stage_ends = {}
         state["dataset"].permutation = None
         state["decoders"], state["frames"] = OrderedDict(), OrderedDict()
         state["initialized"] = False

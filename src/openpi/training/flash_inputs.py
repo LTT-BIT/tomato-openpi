@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 
+import numpy as np
+
 from openpi.training.config import DataConfig
 
 CAMERAS = {
@@ -39,7 +41,30 @@ def input_contract(config):
     prompt = values["global_prompt"]
     if not isinstance(prompt, str) or not prompt.strip() or not prompt.isascii():
         raise ValueError("FLASH requires a nonempty English global prompt")
+    if values["prompt_mode"] == "stage":
+        values["stage_window"] = "hold_last_absolute_action_v1"
     return {**values, "image_keys": list(keys)}
+
+
+def stage_ends(record, tasks):
+    """Exclusive ends. Missing prompt_segments means global, empty means task fallback."""
+    if "prompt_segments" not in record:
+        return None
+    if segments := record["prompt_segments"]:
+        return np.asarray([end for end, _ in segments])
+    if len(tasks) != record["rows"]:
+        raise ValueError("Missing FLASH task indices")
+    return np.r_[np.flatnonzero(tasks[1:] != tasks[:-1]) + 1, len(tasks)]
+
+
+def action_indices(ticks, ends, *, flash):
+    """Bound future absolute targets, including FLASH endpoint labels, before Delta."""
+    offsets = np.arange(-2, 52) if flash else np.arange(50)
+    indices = ticks[..., None] + offsets
+    if ends is None:
+        return indices
+    stop = ends[np.searchsorted(ends, ticks, side="right")]
+    return np.minimum(indices, stop[..., None] - 1)
 
 
 def stage_prompt(root, episode, rows):

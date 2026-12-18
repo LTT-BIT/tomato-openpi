@@ -22,7 +22,9 @@ from openpi.policies.fr3_sharpa_protocol import ORDER
 from openpi.shared import normalize
 from openpi.shared.local_storage import new_artifact_directory
 from openpi.training.flash_inputs import CAMERAS
+from openpi.training.flash_inputs import action_indices
 from openpi.training.flash_inputs import input_contract
+from openpi.training.flash_inputs import stage_ends
 from openpi.training.flash_inputs import stage_prompt
 
 
@@ -148,13 +150,30 @@ def data_policy(config):
     return policy
 
 
+def window_statistics(values, counts):
+    """Exact quantiles over repeated targets without materializing all overlapping windows."""
+    total = int(counts.sum())
+    mean = np.average(values, weights=counts, axis=0)
+    std = np.sqrt(np.average((values - mean) ** 2, weights=counts, axis=0))
+    ranks = np.array([0.01, 0.99]) * (total - 1)
+    low = np.floor(ranks).astype(int)
+    quantiles = []
+    for column in values.T:
+        order = np.argsort(column)
+        cumulative = np.cumsum(counts[order])
+        left = column[order[np.searchsorted(cumulative, low, side="right")]]
+        right = column[order[np.searchsorted(cumulative, np.ceil(ranks), side="right")]]
+        quantiles.append(left + (right.astype(float) - left) * (ranks - low))
+    q01, q99 = np.asarray(quantiles).T
+    return normalize.NormStats(mean=mean, std=std, q01=q01, q99=q99)
+
+
 def prepare(config, *, batch_size=512):
     from openpi.training import flash_delta_t3_data as t3
 
     if t3.enabled(config):
         return t3.prepare(config, batch_size=batch_size)
 
-    del batch_size
     records = inventory(config)
     groups = sorted({r["source_recording_id"] for r in records})
     policy = data_policy(config)
@@ -163,14 +182,25 @@ def prepare(config, *, batch_size=512):
     shuffled = np.random.default_rng(config.data_seed).permutation(groups)
     validation = set(shuffled[: max(1, round(len(groups) * 0.2))]) if policy == "source_holdout" else set()
     train = [r for r in records if r["source_recording_id"] not in validation]
-    chunks, states = [], []
+    chunks, states, counts = [], [], []
+    flash = prediction_identity(config)["output_format"] == "flash"
     for record in train:
-        actions, state, _ = read_numeric(record)
+        actions, state, tasks = read_numeric(record)
+        ends = stage_ends(record, tasks)
+        if ends is not None:
+            weights = np.zeros(len(actions), dtype=np.int64)
+            for start in range(7, len(actions) - 51, batch_size):
+                ticks = np.arange(start, min(start + batch_size, len(actions) - 51))
+                np.add.at(weights, action_indices(ticks, ends, flash=flash), 1)
+            counts.append(weights)
         chunks.append(actions)
         states.append(state)
     stats = {}
     for name, values in (("actions", chunks), ("state", states)):
         array = np.concatenate(values)
+        if name == "actions" and counts:
+            stats[name] = window_statistics(array, np.concatenate(counts))
+            continue
         lo, hi = np.quantile(array, [0.01, 0.99], axis=0)
         stats[name] = normalize.NormStats(mean=array.mean(axis=0), std=array.std(axis=0), q01=lo, q99=hi)
     contract = {
@@ -357,6 +387,7 @@ class NativeDataset:
         self.train = [r for r in self.records.values() if r["source_recording_id"] in self.manifest["train_sources"]]
         self.ends = np.cumsum([r["rows"] - 58 for r in self.train])
         self.numeric = {}
+        self.stage_ends = {}
         self.permutation = None
         self.epoch = None
         self.tokenizer = tokenizer
@@ -380,18 +411,19 @@ class NativeDataset:
             raise ValueError("History/target outside episode")
         if ident not in self.numeric:
             self.numeric[ident] = read_numeric(record, include_available=True)
+            self.stage_ends[ident] = stage_ends(record, self.numeric[ident][2])
         actions, states, tasks, _ = self.numeric[ident]
+        ends = self.stage_ends[ident]
         if self.inputs["prompt_mode"] == "global":
             prompt = self.inputs["global_prompt"]
         elif record.get("prompt_segments"):
             segments = record["prompt_segments"]
-            ends = [segment[0] for segment in segments]
             prompt = segments[int(np.searchsorted(ends, start, side="right"))][1]
         else:
             prompt = str(record["tasks"][str(int(tasks[start]))])
         return (
             states[start - 7 : start + 1],
-            actions[start - 2 : start + 52],
+            actions[action_indices(np.asarray(start), ends, flash=True)],
             states[start],
             prompt,
         )
