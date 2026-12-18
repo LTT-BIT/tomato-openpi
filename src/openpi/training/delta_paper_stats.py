@@ -10,6 +10,7 @@ from openpi import transforms
 from openpi.shared import delta_paper as paper
 from openpi.shared import normalize
 from openpi.shared.local_storage import new_artifact_directory
+from openpi.training import current_rgb
 from openpi.training import data_loader
 from openpi.training import norm_provenance
 from openpi.training.current_rgb import fixed_global_prompt
@@ -99,13 +100,22 @@ def _compute(config, *, batch_size, output):
     offset, checked = 0, 0
     for item in layout:
         root, info = Path(item["root"]), item["info"]
+        stage = getattr(source_view, "prompt_mode", None) == "stage"
+        segments = current_rgb.read_segments(root) if stage else {}
         for episode in sorted(item["episodes"], key=lambda row: row["episode_index"]):
             index, length = episode["episode_index"], episode["length"]
             count = complete_window_count(length, horizon)
             if not count:
                 continue
             path = root / info["data_path"].format(episode_chunk=index // info["chunks_size"], episode_index=index)
-            table = pq.read_table(path, columns=["observation.state", "action", "frame_index", "episode_index"])
+            columns = ["observation.state", "action", "frame_index", "episode_index"]
+            if stage and index not in segments:
+                columns.append("task_index")
+            table = pq.read_table(path, columns=columns)
+            ends = None
+            if stage:
+                tasks = table["task_index"].to_numpy() if index not in segments else None
+                ends = current_rgb.stage_ends(segments, index, length, tasks)
             if (
                 len(table) != length
                 or not np.array_equal(table["frame_index"].to_numpy(), np.arange(length))
@@ -118,7 +128,7 @@ def _compute(config, *, batch_size, output):
                 rows = np.arange(start, min(start + batch_size, count))
                 inputs = {
                     "observation.state": state[rows],
-                    "action": action[rows[:, None] + np.arange(horizon)],
+                    "action": action[current_rgb.window_indices(rows, horizon, length, ends)],
                     "prompt": "",
                     **({interaction_mask_key: np.False_} if interaction_mask_key else {}),
                     **dict.fromkeys(cameras, dummy),

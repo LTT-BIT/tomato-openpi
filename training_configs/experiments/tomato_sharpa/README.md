@@ -236,7 +236,7 @@ PYTHONPATH=src:packages/openpi-client/src python -m scripts.prepare_tomato100_av
 
 固定清单为 `subtasks/records/normal93_20261109_selection.json`：28 上 `normal/no-block-more/A`、`B` 的93个独立录制，410456帧，30Hz。排除 `A/1106_740_796_normal/episode_000009`（仅三段）及 `B/1107_696_696_normal/episode_000000`（历史剔除、无发布粗标注）。不用 speedup 或 C。清单绑定各条来源ID、帧数和标注SHA，新增、缺失或改动均需人工检查并新建实验版本，不自动纳入。
 
-A/B 均使用全部93条原始轨迹训练，410456帧，不预留验证或测试集。保留完整视频和所有物理列；仅更新合并索引、task_index，新增 coarse_phase_index。B 的七个位置映射到四种无标点文本，两次 return 共用 held object 指令。50步动作窗口允许跨阶段，尾部沿用 episode 内末帧补齐，不在阶段边界制造保持动作。`splits.json` 仅包含 train=0..92，是全部训练数据的显式清单。
+A/B 均使用全部93条原始轨迹训练，410456帧，不预留验证或测试集。保留完整视频和所有物理列；仅更新合并索引、task_index，新增 coarse_phase_index。B 的七个位置映射到四种无标点文本，两次 return 共用 held object 指令。旧实验允许跨阶段。当前 B 配置在阶段内补齐 50 步，重复阶段末帧绝对动作；A 仍按 episode 补齐。`splits.json` 仅包含 train=0..92，是全部训练数据的显式清单。
 
 两套新配置分别为 `training_configs.experiments.tomato_sharpa.subtasks.normal93_a_goal` 和 `normal93_b_stage`。默认 π0.5 全参、58D（手臂14维Delta、手部44维Absolute）、batch512、FSDP8、8000步，种子42/42/42001/42002，学习率与原 fullft recipe 相同；这只是待启动默认值，不是训练已完成或显存容量验收。没有开启论文增强或 Agent。数据身份、统计目录、实验目录均与旧单果/FLASH/Agent实验分开；归一化覆盖全部93条，A/B分别保存绑定统计。
 
@@ -292,7 +292,7 @@ ssh -N -p 27 -L 127.0.0.1:18767:127.0.0.1:8767 mengxiang@47.116.73.163
 
 ## 已准备的启动入口
 
-本轮以 **B 阶段指令**为主方案，A 总目标保留为对照，训练规模为batch512、FSDP8、8000步；学习率、采样、随机种子和50步跨阶段监督不变。默认使用revision2全93条数据及独立统计，不接Agent，不改部署端。
+本轮以 **B 阶段指令**为主方案，A 总目标保留为对照，训练规模为batch512、FSDP8、8000步；该历史实验使用 50 步跨阶段监督。重新训练 B 时使用阶段末尾保持，需新建统计资产。默认使用revision2全93条数据及独立统计，不接Agent，不改部署端。
 
 在28既有工程内执行，默认命令只预检、保存最终配置和数据/统计指纹，不启动训练：
 
@@ -327,7 +327,7 @@ bash scripts/python.sh -m scripts.tomato_ab_run start --variant a
 - A：`training_configs.experiments.tomato_sharpa.subtasks.coarse_a_goal_v1`，全帧使用 `Harvest all tomatoes into the left basket and return stem to right plate.`。这是紧凑的总体目标，没有枚举左右手分工和中途调整；完整流程保存在 bundle 的 `procedure` 和人工阶段标注中。它不等同于把完整流程文本都输入模型。
 - B：`training_configs.experiments.tomato_sharpa.subtasks.coarse_b_stage_v1`，逐帧读取当前粗阶段英文。左右手分工、盘上调整使用对应动作文本，两次放回共用同一句指令，见 `src/openpi/subtasks/tomato.py`。模型学到的是阶段条件动作，实机需要阶段调度器。
 
-两者保持完整 episode、图像、时间戳、state/action、horizon 50，不切视频、不制造边界静止动作。B 在交界附近仍保留跨阶段的真实未来动作窗口；因此当前指令不保证覆盖窗口内每个动作，这需要后续对比评估，不能靠补造保持动作解决。统计通过既有 TaskView 仅对 train split 计算。验证/测试应同样使用 `splits.json` 的 val/test 条目，不用训练集结果代替评估。普通训练入口不自动评测整条任务成功率。
+两者保持完整 episode、图像、时间戳、state/action、horizon 50，不切视频。B 在读取时重复当前阶段的最后一个绝对动作目标，A 保持连续采样。统计通过既有 TaskView 仅对 train split 计算。验证/测试应同样使用 `splits.json` 的 val/test 条目，不用训练集结果代替评估。普通训练入口不自动评测整条任务成功率。
 
 任务描述与58维离散状态共同受256-token限制。准备工具使用实际 PaliGemma 分词器检查每个状态离散值、模板和文本组成的上界，超过即拒绝。A 最多256，B 最多255；没有增加长度配置，也不依赖静默截断。具体分词器指纹和检查结果在 `subtasks/records/token_budget.json`。更换分词器、状态维度或英文后必须重查。完整旧长描述保留于 `PROCEDURE` 元数据，不作为256-token模型输入。
 

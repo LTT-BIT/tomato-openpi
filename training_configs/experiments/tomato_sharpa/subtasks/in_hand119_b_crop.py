@@ -10,6 +10,7 @@ from openpi.subtasks import tomato_in_hand as contract
 from openpi.subtasks.rgb100 import IMAGE_KEYS
 from openpi.subtasks.rgb100 import digest
 from openpi.training.config import ScheduledTrainConfig
+from openpi.training.current_rgb import CurrentRgbView
 from training_configs import common
 from training_configs.embodiments.fr3_sharpa_crop import FR3_SHARPA_CROP
 from training_configs.recipes.pi05_fullft_v1 import build_config as recipe
@@ -72,7 +73,12 @@ def build_config():
     config = replace(
         config,
         model=replace(config.model, image_keys=IMAGE_KEYS, max_token_len=256),
-        data=replace(config.data, extra_delta_transform=True, interaction_mask_key="observation.interaction_available"),
+        data=replace(
+            config.data,
+            base_config=CurrentRgbView(prompt_from_task=True),
+            extra_delta_transform=True,
+            interaction_mask_key="observation.interaction_available",
+        ),
         batch_size=256,
         num_train_steps=30000,
         fsdp_devices=8,

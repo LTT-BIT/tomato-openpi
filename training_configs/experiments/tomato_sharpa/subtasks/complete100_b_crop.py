@@ -182,7 +182,10 @@ def build_config(*, variant="b_coarse"):
             extra_delta_transform=True,
             interaction_mask_key="observation.interaction_available" if full_input else "observation.interaction_valid",
             base_config=TaskDataConfig(
-                prompt_from_task=True, task_view=TaskView(split_path=str(root / "splits.json"), split="train")
+                prompt_from_task=True,
+                task_view=TaskView(
+                    split_path=str(root / "splits.json"), split="train", task_boundary_hold=variant == "b_coarse"
+                ),
             ),
         ),
         batch_size=256,

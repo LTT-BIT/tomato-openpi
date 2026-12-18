@@ -371,7 +371,10 @@ def create_torch_dataset(
         if getattr(data_config, "video_views", None) is not None:
             from openpi.training.current_rgb import StagePromptDataset
 
-            dataset = StagePromptDataset(dataset, stage=getattr(data_config, "prompt_mode", None) == "stage")
+            stage = getattr(data_config, "prompt_mode", None) == "stage"
+            if stage and action_hz != dataset_meta.fps:
+                raise ValueError("Stage action windows require source-rate sampling")
+            dataset = StagePromptDataset(dataset, stage=stage)
         if complete_windows:
             from openpi.training.delta_paper import CompleteWindows
 

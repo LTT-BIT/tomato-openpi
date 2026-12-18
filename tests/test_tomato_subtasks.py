@@ -352,7 +352,7 @@ def test_frozen_selection_rejects_changed_annotations_and_unknown_recordings(fro
         build_plan(root, selection)
 
 
-def test_ab_config_binds_selection_splits_and_preserves_cross_phase_windows(frozen_selection, tmp_path, monkeypatch):
+def test_ab_config_binds_selection_splits_and_holds_only_stage_windows(frozen_selection, tmp_path, monkeypatch):
     from types import SimpleNamespace
 
     import datasets
@@ -395,7 +395,8 @@ def test_ab_config_binds_selection_splits_and_preserves_cross_phase_windows(froz
         for frame in (1, 2, 5, 6, 11, 12, 13):
             sample = view.vectors(frame)
             assert sample["prompt"] == (GOAL if mode == "a_goal" else PROMPTS[frame // 2])
-            np.testing.assert_array_equal(sample["action"], actions[np.minimum(frame + np.arange(50), 13)])
+            stop = 13 if mode == "a_goal" else frame // 2 * 2 + 1
+            np.testing.assert_array_equal(sample["action"], actions[np.minimum(frame + np.arange(50), stop)])
     splits_path = bundle / "splits.json"
     splits = json.loads(splits_path.read_text())
     assert splits["splits"] == {"train": list(range(20))}

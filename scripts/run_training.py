@@ -155,16 +155,15 @@ def preflight(config: cfg.TrainConfig, *, require_norm: bool = True) -> dict:
 
     global_prompt = fixed_global_prompt(config.data)
     if getattr(config.data.base_config, "prompt_mode", None) == "stage":
-        from types import SimpleNamespace
-
-        from openpi.training.current_rgb import StagePromptDataset
+        from openpi.training.current_rgb import read_segments
 
         episodes = collection_layout([root])[0]["episodes"]
-        annotations = StagePromptDataset(
-            SimpleNamespace(root=root, meta=SimpleNamespace(episodes={row["episode_index"]: row for row in episodes}))
-        )
-        stage_prompts = [text for _, texts in annotations.segments.values() for text in texts]
-        prompts = list(dict.fromkeys(stage_prompts + (prompts if len(annotations.segments) < len(episodes) else [])))
+        segments = read_segments(root)
+        lengths = {row["episode_index"]: row["length"] for row in episodes}
+        if any(lengths.get(index) != ends[-1] for index, (ends, _) in segments.items()):
+            raise ValueError("Phase annotation length differs from episode")
+        stage_prompts = [text for _, texts in segments.values() for text in texts]
+        prompts = list(dict.fromkeys(stage_prompts + (prompts if len(segments) < len(episodes) else [])))
     result = {
         "dataset_root": str(root),
         "dataset_repo_id": config.data.repo_id,

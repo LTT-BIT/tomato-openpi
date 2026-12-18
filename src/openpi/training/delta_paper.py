@@ -13,6 +13,7 @@ from openpi import transforms
 from openpi.shared import delta_paper as paper
 from openpi.shared import normalize
 from openpi.training import config as cfg
+from openpi.training.current_rgb import STAGE_WINDOW
 from openpi.training.current_rgb import LeRobotCurrentRgbThreeDataConfig
 from openpi.training.sampling import PLAN_MODES
 from openpi.training.sampling import complete_window_count
@@ -107,6 +108,7 @@ class PaperNormalizationConfig:
             "beta": self.paper_beta,
             "std_floor": self.paper_std_floor,
             "windows": "complete_only",
+            **({"stage_window": STAGE_WINDOW} if getattr(self.base_config, "prompt_mode", None) == "stage" else {}),
             "dataset_sampling": "uniform_complete_windows",
             "correlation_max_windows": self.correlation_max_windows,
             "correlation_seed": self.correlation_seed,
@@ -261,6 +263,7 @@ class PaperSharpaData(cfg.LeRobotFr3SharpaMultimodalDataConfig):
             "beta": self.paper_beta,
             "std_floor": self.paper_std_floor,
             "windows": "complete_only",
+            **({"stage_window": STAGE_WINDOW} if getattr(self.base_config, "prompt_mode", None) == "stage" else {}),
             "dataset_sampling": "uniform_complete_windows",
             "correlation_max_windows": self.correlation_max_windows,
             "correlation_seed": self.correlation_seed,

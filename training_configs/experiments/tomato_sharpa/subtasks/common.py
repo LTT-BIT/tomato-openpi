@@ -85,7 +85,7 @@ def build(mode, *, selection_path=None, action_semantics="absolute"):
     )
     if delta:
         config = replace(config, name=config.name + "_delta", exp_name=config.exp_name + "_delta")
-    view = TaskView(split_path=str(bundle / "splits.json"), split="train")
+    view = TaskView(split_path=str(bundle / "splits.json"), split="train", task_boundary_hold=mode == "b_coarse")
     return replace(
         config,
         batch_size=512 if selection_path is not None else config.batch_size,

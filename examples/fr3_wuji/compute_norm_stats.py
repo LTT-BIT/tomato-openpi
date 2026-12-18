@@ -29,6 +29,7 @@ from openpi.policies.fr3_sharpa_multimodal_policy import Fr3SharpaMultimodalInpu
 from openpi.shared import normalize
 from openpi.shared.local_storage import new_artifact_directory
 from openpi.training import config as training_config
+from openpi.training import current_rgb
 from openpi.training import data_loader
 from openpi.training import norm_provenance
 from openpi.training import reproducibility
@@ -56,9 +57,10 @@ def transform_vectors(
     horizon,
     transform,
     *,
+    ends=None,
     camera_keys=("observation.images.cam0", "observation.images.cam1", "observation.images.cam2"),
 ):
-    indices = np.minimum(rows[:, None] + np.arange(horizon), len(state) - 1)
+    indices = current_rgb.window_indices(rows, horizon, len(state), ends)
     # Images cannot affect state/actions for the explicitly allowed transforms below.
     image = np.zeros((1, 1, 3), dtype=np.uint8)
     raw = {
@@ -150,16 +152,25 @@ def _compute(config: training_config.TrainConfig, *, batch_size: int, output: Pa
     for spec, root, info, episodes in sources:
         source_offset = 0
         camera_keys = tuple(key for key in info["features"] if key.startswith("observation.images."))
+        stage = getattr(data_config, "prompt_mode", None) == "stage"
+        segments = current_rgb.read_segments(root) if stage else {}
         for episode in tqdm.tqdm(episodes, desc=f"Vector norm ({spec.repo_id})"):
             index, length = episode["episode_index"], episode["length"]
             path = root / info["data_path"].format(episode_chunk=index // info["chunks_size"], episode_index=index)
-            table = pq.read_table(path, columns=["observation.state", "action"])
+            columns = ["observation.state", "action"]
+            if stage and index not in segments:
+                columns.append("task_index")
+            table = pq.read_table(path, columns=columns)
+            ends = None
+            if stage:
+                tasks = table["task_index"].to_numpy() if index not in segments else None
+                ends = current_rgb.stage_ends(segments, index, length, tasks)
             state = np.asarray(table["observation.state"].to_pylist(), dtype=np.float32)
             actions = np.asarray(table["action"].to_pylist(), dtype=np.float32)
             assert len(table) == length
             rows = np.array([0, length // 2, length - 1])
             actual = transform_vectors(
-                state, actions, rows, config.model.action_horizon, transform, camera_keys=camera_keys
+                state, actions, rows, config.model.action_horizon, transform, ends=ends, camera_keys=camera_keys
             )
             for i, row in enumerate(rows):
                 raw = reference[offset + source_offset + int(row)]
@@ -171,7 +182,7 @@ def _compute(config: training_config.TrainConfig, *, batch_size: int, output: Pa
             for start in range(0, length, batch_size):
                 rows = np.arange(start, min(start + batch_size, length))
                 batch = transform_vectors(
-                    state, actions, rows, config.model.action_horizon, transform, camera_keys=camera_keys
+                    state, actions, rows, config.model.action_horizon, transform, ends=ends, camera_keys=camera_keys
                 )
                 for key, running_stats in stats.items():
                     values = np.asarray(batch[key], dtype=np.float64).reshape(-1, norm_dims[key])

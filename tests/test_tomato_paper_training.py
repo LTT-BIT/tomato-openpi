@@ -217,13 +217,49 @@ def test_stage_annotations_override_global_tasks_without_reloading(tmp_path, mon
         meta = SimpleNamespace(episodes={0: {"length": 4}}, tasks={0: GOAL})
 
         def __getitem__(self, index):
-            return {"episode_index": 0, "frame_index": index, "task_index": 0, "action": index}
+            return {"episode_index": 0, "frame_index": index, "task_index": 0, "action": np.arange(index, index + 3)}
 
     source = StagePromptDataset(Source())
     path.unlink()
     assert [source[i]["prompt"] for i in range(4)] == [TASKS[0], TASKS[0], TASKS[1], TASKS[1]]
-    assert [source[i]["action"] for i in range(4)] == list(range(4))
+    np.testing.assert_array_equal([source[i]["action"] for i in range(4)], [[0, 1, 1], [1, 1, 1], [2, 3, 3], [3, 3, 3]])
+    np.testing.assert_array_equal(StagePromptDataset(Source(), stage=False)[1]["action"], [1, 2, 3])
+    Source.hf_dataset = datasets.Dataset.from_dict({"episode_index": [0] * 4, "task_index": [0] * 4})
     assert StagePromptDataset(Source())[0]["prompt"] == GOAL
+
+
+def test_stage_hold_50_frames_with_repeated_task_and_rtc_prefix(tmp_path):
+    from openpi.training.current_rgb import StagePromptDataset
+    from openpi.training.current_rgb import stage_ends
+    from openpi.training.current_rgb import window_indices
+
+    tasks = np.repeat([0, 1, 0], [60, 1, 60])
+    actions = np.arange(len(tasks) * 58, dtype=np.float32).reshape(-1, 58)
+
+    class Source:
+        root = tmp_path
+        meta = SimpleNamespace(episodes={0: {"length": len(tasks)}}, tasks=dict(enumerate(TASKS)))
+        hf_dataset = datasets.Dataset.from_dict({"episode_index": [0] * len(tasks), "task_index": tasks})
+
+        def __getitem__(self, index):
+            return {
+                "episode_index": 0,
+                "frame_index": index,
+                "task_index": tasks[index],
+                "action": actions[index : index + 50],
+            }
+
+    dataset = StagePromptDataset(Source())
+    rows = np.array([10, 50, 59, 60, 61])
+    ends = stage_ends({}, 0, len(tasks), tasks)
+    windows = actions[window_indices(rows, 50, len(tasks), ends)]
+    np.testing.assert_array_equal(windows, [dataset[i]["action"] for i in rows])
+    np.testing.assert_array_equal(windows[0], actions[10:60])
+    np.testing.assert_array_equal(windows[1, :10], actions[50:60])
+    np.testing.assert_array_equal(windows[1, 10:], np.repeat(actions[59:60], 40, axis=0))
+    np.testing.assert_array_equal(windows[3], np.repeat(actions[60:61], 50, axis=0))
+    np.testing.assert_array_equal(windows[4], actions[61:111])
+    assert dataset[60]["prompt"] == TASKS[1]
 
 
 def test_current_rgb_t3_statistics_loading_and_jitted_rtc_update(tmp_path, monkeypatch):
@@ -260,18 +296,21 @@ def test_current_rgb_t3_statistics_loading_and_jitted_rtc_update(tmp_path, monke
         "".join(json.dumps({"task_index": index, "task": task}) + "\n" for index, task in enumerate(TASKS))
     )
     samples = []
-    ids = {"episode_index": [], "frame_index": []}
+    ids = {"episode_index": [], "frame_index": [], "task_index": []}
     for episode, length in enumerate(lengths):
         states = np.tile(np.arange(length, dtype=np.float32)[:, None] / 10, (1, 116))
         actions = np.tile(np.arange(length, dtype=np.float32)[:, None] / 5, (1, 58))
         actions += episode
         ids["episode_index"].extend([episode] * length)
         ids["frame_index"].extend(range(length))
+        tasks = [int(i >= 3) for i in range(length)]
+        ids["task_index"].extend(tasks)
         pq.write_table(
             pa.table(
                 {
                     "observation.state": states.tolist(),
                     "action": actions.tolist(),
+                    "task_index": tasks,
                     "frame_index": list(range(length)),
                     "episode_index": [episode] * length,
                 }
@@ -282,7 +321,7 @@ def test_current_rgb_t3_statistics_loading_and_jitted_rtc_update(tmp_path, monke
             {
                 "observation.state": states[frame],
                 "action": actions[np.minimum(frame + np.arange(3), length - 1)],
-                "task_index": min(frame, 3),
+                "task_index": tasks[frame],
                 "episode_index": episode,
                 "frame_index": frame,
                 "observation.interaction_available": np.bool_(frame != 0),
@@ -290,7 +329,7 @@ def test_current_rgb_t3_statistics_loading_and_jitted_rtc_update(tmp_path, monke
             }
             for frame in range(length)
         )
-    metadata = SimpleNamespace(fps=30, tasks=dict(enumerate(TASKS)))
+    metadata = SimpleNamespace(fps=30, tasks=dict(enumerate(TASKS)), episodes=dict(enumerate(episodes)))
     dataset = SimpleNamespace(root=root, meta=metadata, hf_dataset=datasets.Dataset.from_dict(ids))
 
     class SyntheticSource:
@@ -354,7 +393,14 @@ def test_current_rgb_t3_statistics_loading_and_jitted_rtc_update(tmp_path, monke
     assert data.norm_stats["actions"].mean.shape == (3, 58)
     assert np.all(np.diff(data.norm_stats["actions"].mean[:, 0]) > 0)
     raw = data_loader.create_torch_dataset(data, 3, config.model, sampling_mode="epoch_shuffle")
-    assert [raw[index]["prompt"] for index in range(len(raw))] == [*TASKS[:3], *TASKS[:2]]
+    assert [raw[index]["prompt"] for index in range(len(raw))] == [TASKS[0]] * 5
+    np.testing.assert_array_equal(raw[2]["action"], np.repeat(samples[2]["action"][:1], 3, axis=0))
+    assert samples[2]["action"][2, 0] > samples[2]["action"][0, 0]
+    np.testing.assert_allclose(
+        data.norm_stats["actions"].mean[:, 0],
+        np.mean([raw[i]["action"][:, 0] - raw[i]["observation.state"][0] for i in range(5)], axis=0),
+        atol=1e-6,
+    )
     loader = data_loader.create_data_loader(config, num_batches=1)
     observation, actions = next(iter(loader))
     assert set(observation.images) == set(source.model.image_keys)
@@ -389,3 +435,15 @@ def test_current_rgb_t3_statistics_loading_and_jitted_rtc_update(tmp_path, monke
     normalize.save(destination, data.norm_stats)
     data.save_extra_assets(destination)
     assert (destination / paper.BUNDLE).is_file()
+
+    # A pre-hold asset can have matching shapes, source files and action horizon.
+    audit = tmp_path / "assets" / "t3" / "norm_metadata.json"
+    metadata = json.loads(audit.read_text())
+    assert metadata["contract"]["vector_transforms"].pop("stage_window") == "hold_last_absolute_action_v1"
+    audit.write_text(json.dumps(metadata))
+    manifest = audit.parent / paper.MANIFEST
+    bundle = json.loads(manifest.read_text())
+    bundle["source_contract"] = metadata["contract"]
+    manifest.write_text(json.dumps(bundle))
+    with pytest.raises(ValueError, match="recompute statistics"):
+        run_training.preflight(config)

@@ -76,6 +76,10 @@ def build_contract(config: "cfg.TrainConfig", *, dataset_specs=None) -> dict:
 
     if global_prompt := fixed_global_prompt(config.data):
         transform_values["global_prompt"] = global_prompt
+    if getattr(config.data.base_config, "prompt_mode", None) == "stage":
+        from openpi.training.current_rgb import STAGE_WINDOW
+
+        transform_values["stage_window"] = STAGE_WINDOW
     view = getattr(config.data.base_config, "task_view", None)
     if view is not None:
         from openpi.training import task_view
@@ -127,6 +131,8 @@ def validate_metadata(config: "cfg.TrainConfig", norm_dir: Path, *, stats_sha256
         return "verified"
     if "schema_version" in recorded:
         raise ValueError("Unsupported normalization provenance schema; recompute statistics")
+    if getattr(config.data.base_config, "prompt_mode", None) == "stage":
+        raise ValueError("Stage windows require recomputed normalization metadata")
     policy = config.policy_metadata or {}
     if policy.get("allow_legacy_norm_stats") and (
         policy.get("expected_norm_sha256") or policy.get("expected_norm_audit_sha256")
